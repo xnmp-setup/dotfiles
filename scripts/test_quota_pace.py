@@ -67,21 +67,24 @@ def run(events, tz=UTC):
 
 
 class WeeklyPace(unittest.TestCase):
-    def test_on_track_is_end_of_today_share(self):
-        self.assertAlmostEqual(run([ses(at(2), 34)]).on_track, 300 / 7)
-        self.assertAlmostEqual(run([ses(at(0), 1)]).on_track, 100 / 7)
-        self.assertAlmostEqual(run([ses(at(6), 90)]).on_track, 100)
+    def test_on_track_is_share_of_window_elapsed(self):
+        self.assertAlmostEqual(run([ses(at(2), 34)]).on_track, 2.5 / 7 * 100)
+        self.assertAlmostEqual(run([ses(at(0), 1)]).on_track, 0.5 / 7 * 100)
+        self.assertAlmostEqual(run([ses(at(6), 90)]).on_track, 6.5 / 7 * 100)
 
-    def test_last_second_of_window_is_day_seven(self):
-        self.assertAlmostEqual(run([ses(RESET - 1, 50)]).on_track, 100)
+    def test_on_track_rises_within_a_day(self):
+        morning, evening = run([ses(at(3, 8), 40)]).on_track, run([ses(at(3, 20), 40)]).on_track
+        self.assertAlmostEqual(evening - morning, 12 / (7 * 24) * 100)
 
-    def test_on_track_with_reset_mid_day_counts_to_reset(self):
+    def test_on_track_spans_window_start_to_reset(self):
+        self.assertAlmostEqual(run([ses(START, 0)]).on_track, 0)
+        self.assertAlmostEqual(run([ses(RESET - 1, 50)]).on_track, 100, places=3)
+
+    def test_on_track_ignores_calendar_days(self):
         reset = RESET + 19 * HOUR  # resets at 19:00
-        self.assertAlmostEqual(run([ses(reset - 3 * HOUR, 90, reset=reset)]).on_track, 100)
-        # Calendar day after the window started at 19:00: 5h + one full day.
         start = reset - 7 * DAY
         self.assertAlmostEqual(
-            run([ses(start + 10 * HOUR, 5, reset=reset)]).on_track, (5 + 24) / (7 * 24) * 100
+            run([ses(start + 10 * HOUR, 5, reset=reset)]).on_track, 10 / (7 * 24) * 100
         )
 
     def test_severity_thresholds(self):
@@ -178,7 +181,7 @@ class EarlyReset(unittest.TestCase):
         pace = run([*self.BEFORE, ses(at(2, 19.6), 53, sid="idle")])
         self.assertEqual(pace.used, 1)
         reset_at, day_end = at(2, 19), at(3, 0)
-        self.assertAlmostEqual(pace.on_track, (day_end - reset_at) / (RESET - reset_at) * 100)
+        self.assertAlmostEqual(pace.on_track, (at(2, 19.6) - reset_at) / (RESET - reset_at) * 100)
         self.assertAlmostEqual(pace.day_used, 7)
         self.assertAlmostEqual(pace.day_quota, 100 * (day_end - reset_at) / (RESET - reset_at) * 7)
 
@@ -195,7 +198,7 @@ class EarlyReset(unittest.TestCase):
         events = [*self.BEFORE[:4], bar(at(2, 19.1), 0)]
         pace = run([*events, ses(at(2, 19.2), 2, reset=new)])
         self.assertEqual(pace.used, 2)
-        self.assertAlmostEqual(pace.on_track, (at(3, 0) - start) / (7 * DAY) * 100)
+        self.assertAlmostEqual(pace.on_track, (at(2, 19.2) - start) / (7 * DAY) * 100)
         self.assertAlmostEqual(pace.day_used, 2 * 7)
         # An idle session still on the old window must not resurrect its 53.
         idle = run([*events, ses(at(2, 19.2), 2, reset=new), ses(at(2, 19.3), 53, sid="idle")])
@@ -449,6 +452,15 @@ class Render(unittest.TestCase):
             self.assertIn(f"38;5;{pal['ok']}m30/60%", ok)
 
 
+class WeekColor(unittest.TestCase):
+    def test_start_of_window_is_judged_against_a_floor(self):
+        pal = qp.PALETTES["dark"]
+        for used, track, level in [(2, 0, "ok"), (3, 0, "way_over"), (2.5, 0, "over"), (30, 25, "over"), (20, 25, "ok")]:
+            with self.subTest(used=used, track=track):
+                out = qp.render(qp.Pace(used, track, 1, 100))
+                self.assertIn(f"38;5;{pal[level]}m{round(used)}/{track}%", out)
+
+
 class SessionColor(unittest.TestCase):
     def test_colour_follows_pace_and_absolute_use(self):
         pal = qp.PALETTES["dark"]
@@ -483,6 +495,10 @@ class Cli(unittest.TestCase):
         hist.parent.mkdir(parents=True, exist_ok=True)
         hist.write_text(json.dumps({"version": version, "providers": {"claude": rows}}))
 
+    def wtd(self):
+        """Expected on-track %: share of the weekly window elapsed by now."""
+        return round((self.now - (self.reset - 7 * DAY)) / (7 * DAY) * 100)
+
     def cli(self, stdin):
         out = subprocess.run(
             [sys.executable, str(SCRIPT), "--theme", "light"],
@@ -493,12 +509,12 @@ class Cli(unittest.TestCase):
 
     def test_prints_segment_and_persists_across_renders(self):
         # 70% left over 5 days -> 14%/day -> 98 units.
-        self.assertEqual(self.cli(self.payload(30)), "0/98 today · 30/43% wtd")
-        self.assertEqual(self.cli(self.payload(32)), "14/98 today · 32/43% wtd")
+        self.assertEqual(self.cli(self.payload(30)), f"0/98 today · 30/{self.wtd()}% wtd")
+        self.assertEqual(self.cli(self.payload(32)), f"14/98 today · 32/{self.wtd()}% wtd")
 
     def test_session_segment_tracks_the_session(self):
-        self.assertEqual(self.cli(self.payload(30, 0)), "0/98 today · 30/43% wtd · 0/0% ses")
-        self.assertEqual(self.cli(self.payload(31, 10)), "7/98 today · 31/43% wtd · 10/0% ses")
+        self.assertEqual(self.cli(self.payload(30, 0)), f"0/98 today · 30/{self.wtd()}% wtd · 0/0% ses")
+        self.assertEqual(self.cli(self.payload(31, 10)), f"7/98 today · 31/{self.wtd()}% wtd · 10/0% ses")
 
     def test_silent_without_limits_or_on_garbage(self):
         for stdin in ["", "not json", "{}", json.dumps({"rate_limits": {}})]:
@@ -508,7 +524,7 @@ class Cli(unittest.TestCase):
     def test_reads_start_of_day_from_desktop_bar_history(self):
         self.history([[self.midnight - 5 * HOUR, 20.0, None], [self.now - 60, 30.0, None]])
         # 80% left over 5 days -> 16%/day -> 112 units; 10 points today -> 70.
-        self.assertEqual(self.cli(self.payload(30)), "70/112 today · 30/43% wtd")
+        self.assertEqual(self.cli(self.payload(30)), f"70/112 today · 30/{self.wtd()}% wtd")
 
     def test_early_reset_in_bar_history_overrides_stale_sessions(self):
         reset_at = self.now - 300
@@ -519,13 +535,13 @@ class Cli(unittest.TestCase):
         used, quota, wtd_used, on_track = map(int, re.findall(r"\d+", out))
         self.assertEqual((used, wtd_used), (0, 0))
         self.assertAlmostEqual(quota, 100 * share * 7, delta=1)
-        self.assertAlmostEqual(on_track, 100 * share, delta=1)
+        self.assertAlmostEqual(on_track, 100 * (self.now - reset_at) / (self.reset - reset_at), delta=1)
 
     def test_old_or_corrupt_history_falls_back(self):
         self.history([[self.midnight - 5 * HOUR, 20.0, None]], version=1)
-        self.assertEqual(self.cli(self.payload(30)), "0/98 today · 30/43% wtd")
+        self.assertEqual(self.cli(self.payload(30)), f"0/98 today · 30/{self.wtd()}% wtd")
         (Path(self.tmp.name) / "statusbar-ai-usage" / "history.json").write_text("[[[")
-        self.assertEqual(self.cli(self.payload(30)), "0/98 today · 30/43% wtd")
+        self.assertEqual(self.cli(self.payload(30)), f"0/98 today · 30/{self.wtd()}% wtd")
 
     def test_corrupt_or_old_state_file_is_ignored(self):
         path = Path(self.tmp.name) / "claude-statusline" / "quota-pace.json"
@@ -537,7 +553,7 @@ class Cli(unittest.TestCase):
         ]:
             with self.subTest(content=content):
                 path.write_text(content)
-                self.assertEqual(self.cli(self.payload(30, 5)).rsplit(" · ", 1)[0], "0/98 today · 30/43% wtd")
+                self.assertEqual(self.cli(self.payload(30, 5)).rsplit(" · ", 1)[0], f"0/98 today · 30/{self.wtd()}% wtd")
 
 
 if __name__ == "__main__":
