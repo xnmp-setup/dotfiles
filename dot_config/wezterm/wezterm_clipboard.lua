@@ -76,18 +76,55 @@ function M.clipboard_has_image(run_child_process, target_triple)
   return ok and success and M.has_image_mime(stdout)
 end
 
+-- Windows only. Runs detached (wezterm.background_child_process), so a slow or
+-- wedged clipboard owner can never stall the GUI thread. Clipboard.ContainsImage
+-- only enumerates formats — it never asks the owner to render data, so it can't
+-- deadlock against WezTerm itself owning the clipboard. When the clipboard is
+-- image-only (screenshots, "Copy image"), ^V is delivered to the pane through
+-- the mux, where Claude Code (incl. under WSL) reads the image via PowerShell.
+-- The ^V goes as an argv string, not stdin: a PowerShell pipe appends CRLF,
+-- which would submit the prompt.
+function M.windows_image_forward_command(wezterm_exe, pane_id)
+  local script = table.concat({
+    'Add-Type -AssemblyName System.Windows.Forms',
+    'try { $img = [System.Windows.Forms.Clipboard]::ContainsImage();'
+      .. ' $txt = [System.Windows.Forms.Clipboard]::ContainsText() } catch { exit 0 }',
+    'if ($img -and -not $txt) {'
+      .. " & '" .. wezterm_exe:gsub("'", "''") .. "'"
+      .. ' cli send-text --no-paste --pane-id ' .. tostring(math.floor(tonumber(pane_id) or 0))
+      .. ' ([string][char]22) }',
+  }, '; ')
+
+  return {
+    'powershell.exe',
+    '-NoProfile',
+    '-NonInteractive',
+    '-Sta',
+    '-WindowStyle',
+    'Hidden',
+    '-Command',
+    script,
+  }
+end
+
 function M.paste_action(options)
   options = options or {}
   local run_child_process = options.run_child_process or wezterm.run_child_process
+  local background_child_process = options.background_child_process
+    or wezterm.background_child_process
+  local executable_dir = options.executable_dir or wezterm.executable_dir
   local target_triple = options.target_triple or wezterm.target_triple
 
-  -- Get-Clipboard can block indefinitely while another Windows process owns the
-  -- clipboard. wezterm.run_child_process is synchronous, so probing here freezes
-  -- the GUI and prevents even ordinary text paste. Keep Ctrl+V reliable on
-  -- Windows by going straight through WezTerm's native clipboard action.
+  -- Windows: wezterm.run_child_process is synchronous and a clipboard probe can
+  -- block behind the clipboard owner, freezing the GUI. So text always pastes
+  -- natively and immediately (an image-only clipboard pastes nothing), and the
+  -- image check runs detached, forwarding ^V afterwards only if it finds one.
   if (target_triple or ''):find('windows') then
     return wezterm.action_callback(function(window, pane)
       window:perform_action(act.PasteFrom 'Clipboard', pane)
+      if not (executable_dir and background_child_process) then return end
+      local wezterm_exe = executable_dir .. '\\wezterm.exe'
+      pcall(background_child_process, M.windows_image_forward_command(wezterm_exe, pane:pane_id()))
     end)
   end
 

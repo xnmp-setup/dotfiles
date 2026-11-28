@@ -107,19 +107,56 @@ clipboard.paste_action {
 eq('action/timeout falls back to text paste', performed[#performed].kind, 'paste')
 eq('action/timeout pastes from the clipboard', performed[#performed].source, 'Clipboard')
 
--- Windows never runs the synchronous PowerShell probe: Get-Clipboard can block
--- behind another clipboard owner and freeze the GUI before text paste executes.
+-- Windows never runs the synchronous probe: it can block behind another
+-- clipboard owner and freeze the GUI. Text pastes natively and immediately;
+-- the image check runs detached and forwards ^V itself.
 local windows_probe_calls = 0
+local spawned = {}
+local windows_pane = { pane_id = function() return 7 end }
 clipboard.paste_action {
   run_child_process = function()
     windows_probe_calls = windows_probe_calls + 1
     return true, 'image/png', ''
   end,
+  background_child_process = function(argv) spawned[#spawned + 1] = argv end,
+  executable_dir = [[C:\Program Files\WezTerm]],
   target_triple = 'x86_64-pc-windows-msvc',
-}(window, {})
+}(window, windows_pane)
 eq('action/windows skips blocking probe', windows_probe_calls, 0)
 eq('action/windows uses native paste', performed[#performed].kind, 'paste')
 eq('action/windows pastes from clipboard', performed[#performed].source, 'Clipboard')
+eq('action/windows spawns one detached image check', #spawned, 1)
+local script = spawned[1][#spawned[1]]
+eq('action/windows check runs powershell', spawned[1][1], 'powershell.exe')
+eq('action/windows check targets the pressed pane', script:find('--pane-id 7 ', 1, true) ~= nil, true)
+eq('action/windows check calls wezterm cli beside the gui',
+  script:find([[& 'C:\Program Files\WezTerm\wezterm.exe' cli send-text --no-paste]], 1, true) ~= nil, true)
+eq('action/windows check sends ^V as an argument (no stdin CRLF)',
+  script:find('([string][char]22)', 1, true) ~= nil, true)
+eq('action/windows check only forwards image-only clipboards',
+  script:find('$img -and -not $txt', 1, true) ~= nil, true)
+
+-- A failing spawn (or missing executable_dir) must not break text paste.
+local before = #performed
+clipboard.paste_action {
+  background_child_process = function() error('spawn failed') end,
+  executable_dir = [[C:\WezTerm]],
+  target_triple = 'x86_64-pc-windows-msvc',
+}(window, windows_pane)
+eq('action/windows spawn failure still pastes text', performed[before + 1].source, 'Clipboard')
+clipboard.paste_action {
+  background_child_process = function() error('must not be called') end,
+  executable_dir = false,
+  target_triple = 'x86_64-pc-windows-msvc',
+}(window, windows_pane)
+eq('action/windows without executable_dir still pastes text', performed[#performed].kind, 'paste')
+
+-- Quotes in the install path must not break out of the PowerShell string.
+local quoted = clipboard.windows_image_forward_command([[C:\O'Brien\wezterm.exe]], 3)
+eq('command/windows escapes single quotes',
+  quoted[#quoted]:find([[& 'C:\O''Brien\wezterm.exe']], 1, true) ~= nil, true)
+local bad_id = clipboard.windows_image_forward_command('w.exe', '1; rm -rf')
+eq('command/windows malformed pane id is neutralised', bad_id[#bad_id]:find('--pane-id 0 ', 1, true) ~= nil, true)
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

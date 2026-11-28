@@ -64,8 +64,9 @@ function M.apply(config, deps)
     { key = 'PageUp', mods = 'CTRL', action = act.ActivateTabRelative(-1) },
     { key = 'PageDown', mods = 'CTRL', action = act.ActivateTabRelative(1) },
 
-    -- Text is pasted by WezTerm. On Linux/macOS, image clipboards instead forward
-    -- ^V so TUI applications can attach them; Windows skips its blocking probe.
+    -- Text is pasted by WezTerm. Image clipboards instead forward ^V so TUI
+    -- applications (Claude Code) can attach them; on Windows that check runs
+    -- detached so it can't freeze the GUI (see wezterm_clipboard.lua).
     { key = 'v', mods = 'CTRL', action = clipboard.paste_action() },
     { key = 'Insert', mods = 'SHIFT', action = act.PasteFrom 'Clipboard' },
     -- performable ctrl+c: copy if there's a selection, else send SIGINT (^C)
