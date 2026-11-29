@@ -1179,6 +1179,47 @@ do
     check("Cmd-F1 still turns the workspace's untiled mode off", not untiled.is_active(ws) and not editor.floating)
 end
 
+-- With a spreader wired in, F1 on an untiled workspace spreads its floats
+-- (Mission Control) instead of tiling them.
+do
+    local ws = { id = 1 }
+    local editor = window("spread-editor", "editor", ws, 0)
+    local browser = window("spread-browser", "browser", ws, 1)
+    local hl, control = fake_runtime({ active = editor, windows = { editor, browser }, workspace = ws })
+    local untiled = untiled_modes.new(hl)
+    untiled.toggle()
+    local spreads, unspreads = 0, 0
+    local expose = exposes.new(hl, {
+        untiled = untiled,
+        spread = function()
+            spreads = spreads + 1
+            return function() unspreads = unspreads + 1 end
+        end,
+    })
+    check("F1 on an untiled workspace opens a spread", expose.toggle())
+    equal("the spread runs once", spreads, 1)
+    check("spreading keeps the windows floating", editor.floating and browser.floating)
+    check("spreading keeps untiled mode on", untiled.is_active(ws))
+    control.run_timer(120)
+    check("selecting a spread window completes the overview", expose.select_target(browser))
+    equal("selection puts the spread windows back", unspreads, 1)
+    equal("selection focuses the chosen window", control.active(), browser)
+    equal("selection raises the chosen window", control.top(), browser)
+
+    local tiled_ws = { id = 3 }
+    local lone = window("spread-tiled", "editor", tiled_ws, 0)
+    local hl2 = fake_runtime({ active = lone, windows = { lone }, workspace = tiled_ws })
+    local tiled_expose = exposes.new(hl2, { untiled = untiled_modes.new(hl2), spread = function()
+        spreads = spreads + 1
+        return function() end
+    end })
+    check("F1 on a tiled workspace with nothing tabbed does nothing", not tiled_expose.toggle())
+    equal("and never spreads", spreads, 1)
+
+    local empty = exposes.new(hl, { untiled = untiled, spread = function() return nil end })
+    check("an untiled workspace with nothing to spread opens nothing", not empty.toggle())
+end
+
 do
     local ws = { id = 1 }
     local editor = window("removed-selection", "editor", ws, 0)

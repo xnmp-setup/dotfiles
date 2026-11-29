@@ -185,6 +185,19 @@ end
 -- Hyprland adapter
 --------------------------------------------------------------------------------
 
+--- A monitor's work area from the live config, plus the per-box inset
+--- (gaps_in + border) that tiles get. Shared with mission_control.lua.
+function M.live_geometry(hl, monitor)
+    local function config(key)
+        local ok, value = pcall(hl.get_config, key)
+        if ok then return value end
+    end
+    local area = M.work_area(monitor, config("general.gaps_out"))
+    local gaps_in = sides(config("general.gaps_in"))
+    local inset = math.max(gaps_in.top, gaps_in.left) + (tonumber(config("general.border_size")) or 0)
+    return area, inset
+end
+
 local function box_of(window)
     local at, size = window.at, window.size
     if not (type(at) == "table" and type(size) == "table") then return nil end
@@ -209,17 +222,7 @@ function M.new(hl, options)
     local remembered = {}   -- stable_id -> { box, monitor } saved by Up
     local pending, generation = nil, 0
 
-    local function config(key)
-        local ok, value = pcall(hl.get_config, key)
-        if ok then return value end
-    end
-
-    local function geometry(monitor)
-        local area = M.work_area(monitor, config("general.gaps_out"))
-        local gaps_in = sides(config("general.gaps_in"))
-        local inset = math.max(gaps_in.top, gaps_in.left) + (tonumber(config("general.border_size")) or 0)
-        return area, inset
-    end
+    local function geometry(monitor) return M.live_geometry(hl, monitor) end
 
     local function monitor_of(window)
         return window.monitor or hl.get_active_monitor()

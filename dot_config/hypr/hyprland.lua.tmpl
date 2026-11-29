@@ -20,6 +20,7 @@ for _, module in ipairs({
     "expose",
     "untiled_mode",
     "floating_snap",
+    "mission_control",
     "wezterm_launcher",
     "workspace_catalog",
     "session_model",
@@ -489,9 +490,17 @@ local untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
     state = package.loaded["untiled_mode.state"],
 })
+-- F1 on an untiled workspace spreads its floats like macOS Mission Control
+-- rather than tiling them; see mission_control.lua.
+local mission_control = require("mission_control").new(hl, {
+    work_area = function(monitor)
+        return (require("floating_snap").live_geometry(hl, monitor))
+    end,
+})
 local expose = exposes.new(hl, {
     dissolve_lone_groups = group_actions.dissolve_lone_groups,
     untiled = untiled,
+    spread = mission_control.spread,
 })
 
 local app_switcher = app_switchers.new(hl, window_actions, {
