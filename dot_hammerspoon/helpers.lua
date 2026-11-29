@@ -185,7 +185,9 @@ local log = hs.logger.new('helpers', 'debug')
 
 -- Move window to the specified side
 -- If not flush, snap to target side at half width
--- If already flush on target side, move to adjacent monitor (keeping ratio)
+-- If already flush on target side at half width, shrink to the third on that
+--   side (keeping vertical extent); at any other width, move to the adjacent
+--   monitor (keeping ratio)
 -- If flush on the opposite side, move to the target side (keeping ratio)
 function helpers.moveToSide(targetSide)
   return withFocusedWindow(function(win)
@@ -233,6 +235,13 @@ function helpers.moveToSide(targetSide)
       local snapRatio = 0.5
       local x = (targetSide == "left") and sf.x or (sf.x + sf.w * (1 - snapRatio))
       win:setFrame({ x = x, y = sf.y, w = sf.w * snapRatio, h = sf.h })
+    elseif flushSide == targetSide and math.abs(ratio - 1/2) <= 0.05 then
+      -- Half width, already on target side: shrink to the third on that side
+      log.d("moveToSide: half -> third on target side")
+      local f = win:frame()
+      local w = sf.w * (1/3)
+      local x = (targetSide == "left") and sf.x or (sf.x + sf.w - w)
+      win:setFrame({ x = x, y = f.y, w = w, h = f.h })
     elseif flushSide == targetSide then
       -- Already flush on target side: try to move to adjacent monitor
       local nextScreen = (targetSide == "left") and screen:toWest() or screen:toEast()

@@ -28,16 +28,19 @@ hs.hotkey.bind({ "alt" }, "n", function() windowCycling.cycleOrRun("Lite XL", "L
 -- Pressing two arrows within 100ms snaps to a quadrant:
 --   Up+Left = top-left, Up+Right = top-right
 --   Down+Left = bottom-left, Down+Right = bottom-right
+-- (each half the screen wide, 60% tall)
 -- A single arrow (no second press within 100ms) does its original action.
 
 local arrowChord = { pending = nil, timer = nil }
 local CHORD_TIMEOUT = 0.1  -- 100ms
 
+-- Quadrants are 60% tall, so top and bottom ones overlap in the middle.
+local QUADRANT_H = 0.6
 local quadrantActions = {
-  ["Up+Left"]    = function() helpers.snap(hs.window.focusedWindow(), 0,   0,   0.5, 0.5) end,
-  ["Up+Right"]   = function() helpers.snap(hs.window.focusedWindow(), 0.5, 0,   0.5, 0.5) end,
-  ["Down+Left"]  = function() helpers.snap(hs.window.focusedWindow(), 0,   0.5, 0.5, 0.5) end,
-  ["Down+Right"] = function() helpers.snap(hs.window.focusedWindow(), 0.5, 0.5, 0.5, 0.5) end,
+  ["Up+Left"]    = function() helpers.snap(hs.window.focusedWindow(), 0,   0,              0.5, QUADRANT_H) end,
+  ["Up+Right"]   = function() helpers.snap(hs.window.focusedWindow(), 0.5, 0,              0.5, QUADRANT_H) end,
+  ["Down+Left"]  = function() helpers.snap(hs.window.focusedWindow(), 0,   1 - QUADRANT_H, 0.5, QUADRANT_H) end,
+  ["Down+Right"] = function() helpers.snap(hs.window.focusedWindow(), 0.5, 1 - QUADRANT_H, 0.5, QUADRANT_H) end,
 }
 
 local singleArrowActions = {
