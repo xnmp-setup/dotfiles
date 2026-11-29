@@ -938,6 +938,31 @@ end
 -- Workspace-scoped untiled mode
 --------------------------------------------------------------------------------
 
+-- A config reload builds a new controller over windows the old one floated.
+do
+    local ws = { id = 1 }
+    local editor = window("editor", "editor", ws, 0)
+    local terminal = window("terminal", "terminal", ws, 1)
+    local dialog = window("dialog", "dialog", ws, 2)
+    dialog.floating = true
+    local windows = { editor, terminal, dialog }
+    local state = {}
+    local before = fake_runtime({ active = editor, windows = windows, workspace = ws })
+    untiled_modes.new(before, { state = state }).toggle()
+    check("untiled mode floats the workspace before the reload", editor.floating and terminal.floating)
+
+    local after = fake_runtime({ active = editor, windows = windows, workspace = ws })
+    local reloaded = untiled_modes.new(after, { state = state })
+    check("a reloaded controller still knows the workspace is untiled", reloaded.is_active(ws))
+    check("and switching it off after a reload tiles what it floated", reloaded.toggle())
+    check("a reload does not strand mode-floated windows",
+        not editor.floating and not terminal.floating)
+    check("a reload does not tile windows that floated on their own", dialog.floating)
+
+    local fresh = untiled_modes.new(fake_runtime({ windows = { window("x", "x", ws, 0) }, workspace = ws }))
+    check("controllers without shared state start clean", not fresh.is_active(ws))
+end
+
 do
     local ws = { id = 1 }
     local tiled = window("tiled", "editor", ws, 0)

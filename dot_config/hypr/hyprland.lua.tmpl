@@ -482,8 +482,12 @@ hl.window_rule({ name = "imv-size",   match = { class = "^imv$" }, size = "75% 7
 hl.window_rule({ name = "thunar-dialog-float",  match = { class = "[Tt]hunar", title = "negative:.*[Tt]hunar.*" }, float = true })
 hl.window_rule({ name = "thunar-dialog-center", match = { class = "[Tt]hunar", title = "negative:.*[Tt]hunar.*" }, center = true })
 
+-- package.loaded outlives `hyprctl reload` (see the module reset at the top),
+-- so which windows untiled mode floated survives one; the code still reloads.
+package.loaded["untiled_mode.state"] = package.loaded["untiled_mode.state"] or {}
 local untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
+    state = package.loaded["untiled_mode.state"],
 })
 local expose = exposes.new(hl, {
     dissolve_lone_groups = group_actions.dissolve_lone_groups,

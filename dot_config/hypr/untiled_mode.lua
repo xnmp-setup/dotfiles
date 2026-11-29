@@ -23,17 +23,29 @@ local function on_workspace(window, id)
     return window and window.workspace and window.workspace.id == id
 end
 
+--- @param options table|nil {
+---   hold_layout = function(workspace_id),
+---   state = table that outlives this controller,
+--- }
+--- `hyprctl reload` builds a new controller while the windows it floated stay
+--- floating. Nothing on screen tells those apart from windows that float on
+--- their own (dialogs), so without `state` a reload strands them: the mode
+--- reads as off and switching it off again has nothing to tile.
 function M.new(hl, options)
     options = options or {}
+    local state = options.state or {}
+    state.modes = state.modes or {}
+    state.pending_tile = state.pending_tile or {}
+    state.geometries = state.geometries or {}
     -- modes[id].owned contains only windows changed from tiled to floating by
     -- this mode. pending_tile covers one of those windows temporarily parked
     -- on a special workspace when its home mode is switched off.
-    local modes = {}
-    local pending_tile = {}
+    local modes = state.modes
+    local pending_tile = state.pending_tile
     -- Floating geometry survives ordinary tile/untile cycles for each live
     -- window on each workspace. Tables are copied because Hyprland's window
     -- handles expose live vector objects which change as soon as tiling runs.
-    local geometries = {}
+    local geometries = state.geometries
 
     local function copy_geometry(window)
         local at, size = window and window.at, window and window.size
