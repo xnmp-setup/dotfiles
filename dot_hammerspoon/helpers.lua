@@ -185,8 +185,11 @@ local log = hs.logger.new('helpers', 'debug')
 
 -- Move window to the specified side
 -- If not flush, snap to target side at half width
--- If already flush on target side, move to adjacent monitor (keeping ratio)
+-- If already a half flush on target side, narrow to a third on that side
+-- If otherwise flush on target side, move to adjacent monitor (keeping ratio)
 -- If flush on the opposite side, move to the target side (keeping ratio)
+-- So repeated presses walk: half -> third -> (third columns) -> next monitor.
+-- Hyprland mirrors this for floating windows: dot_config/hypr/floating_snap.lua.
 function helpers.moveToSide(targetSide)
   return withFocusedWindow(function(win)
     local screen = win:screen()
@@ -233,6 +236,14 @@ function helpers.moveToSide(targetSide)
       local snapRatio = 0.5
       local x = (targetSide == "left") and sf.x or (sf.x + sf.w * (1 - snapRatio))
       win:setFrame({ x = x, y = sf.y, w = sf.w * snapRatio, h = sf.h })
+    elseif flushSide == targetSide and math.abs(ratio - 1/2) <= 0.05 then
+      -- Half already on the target side: narrow to a third there, keeping its
+      -- vertical extent so a corner narrows into a corner third.
+      log.d("moveToSide: half on target side, narrowing to a third")
+      local f = win:frame()
+      local thirdW = sf.w * (1/3)
+      local x = (targetSide == "left") and sf.x or (sf.x + sf.w - thirdW)
+      win:setFrame({ x = x, y = f.y, w = thirdW, h = f.h })
     elseif flushSide == targetSide then
       -- Already flush on target side: try to move to adjacent monitor
       local nextScreen = (targetSide == "left") and screen:toWest() or screen:toEast()

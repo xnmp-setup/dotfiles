@@ -19,6 +19,7 @@ for _, module in ipairs({
     "display_mirror",
     "expose",
     "untiled_mode",
+    "floating_snap",
     "wezterm_launcher",
     "workspace_catalog",
     "session_model",
@@ -86,6 +87,9 @@ else
     }
 end
 local navigation      = require("window_navigation").new(hl, nary, group_actions)
+local floating_snap   = require("floating_snap").new(hl, {
+    cross_monitor = navigation.cross_monitor,
+})
 local resize          = require("window_resize").new(hl)
 local scratchpad      = require("scratchpad").new(hl, window_actions)
 
@@ -561,10 +565,17 @@ hl.bind(mainMod .. " + down",  hl.dsp.focus({ direction = "down" }))
 -- instead: half-left <- full -> half-right (top/bottom vertically), the empty
 -- half showing wallpaper; pressing into the side it already occupies steps off
 -- the edge onto the next monitor, same as above.
-hl.bind(mainMod .. " + CTRL + left",  navigation.untab_or_step("left"))
-hl.bind(mainMod .. " + CTRL + right", navigation.untab_or_step("right"))
-hl.bind(mainMod .. " + CTRL + up",    navigation.untab_or_step("up"))
-hl.bind(mainMod .. " + CTRL + down",  navigation.untab_or_step("down"))
+--
+-- A FLOATING window (an untiled workspace, Cmd-F1) snaps instead, as the
+-- Hammerspoon binds do on macOS: half -> third -> next monitor sideways, Up
+-- for top-centre/maximise, Down to undo Up, and two arrows together for a
+-- 60%-tall corner. See floating_snap.lua.
+for _, dir in ipairs({ "left", "right", "up", "down" }) do
+    local step = navigation.untab_or_step(dir)
+    hl.bind(mainMod .. " + CTRL + " .. dir, function()
+        if not floating_snap.press(dir) then step() end
+    end)
+end
 
 -- Same step through the tree, with the un-tab suppressed: a tab strip travels
 -- as one tile instead of the focused tab leaving it. nary already moves whole
