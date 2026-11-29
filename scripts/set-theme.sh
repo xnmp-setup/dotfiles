@@ -302,28 +302,36 @@ fi
 # Prints the builtin's real name on success. The sed keeps the line's
 # indentation: inside the appearance module the assignment is indented.
 wez_builtin_scheme() {
-  # Under WSL only the Windows build may exist; -n skips its config the way
-  # /dev/null does for the Linux build (it cannot open WSL's /dev/null).
-  local wez_probe=(wezterm --config-file /dev/null)
-  if ! command -v wezterm &>/dev/null; then
-    command -v wezterm.exe &>/dev/null || return 1
-    wez_probe=(wezterm.exe -n)
-  fi
   local want
   want=$(echo "$1" | tr '[:upper:]' '[:lower:]' | tr -cs '[:alnum:]' ' ' | sed 's/^ *//; s/ *$//')
-  # wezterm exits non-zero because the probe's error() "fails" the config
-  # override — that is expected, so mask it under pipefail; grep's status
-  # (match found or not) is the function's result.
-  { "${wez_probe[@]}" --config "status_update_interval=(function()
+  # The sentinel is assembled at runtime ('WEZ'..'MATCH<') so it never appears
+  # literally in argv: wezterm echoes its argv in launch errors, and a literal
+  # sentinel there would be "matched" without the Lua ever running.
+  local probe_lua="status_update_interval=(function()
     local schemes = wezterm.color.get_builtin_schemes()
     local function norm(s) return (s:lower():gsub('%W+',' '):gsub('^ +',''):gsub(' +$','')) end
     for _, suffix in ipairs({'', ' gogh', ' base16', ' terminal sexy'}) do
       for k in pairs(schemes) do
-        if norm(k) == '$want'..suffix then error('WEZMATCH<'..k..'>') end
+        if norm(k) == '$want'..suffix then error('WEZ'..'MATCH<'..k..'>') end
       end
     end
     error('WEZNOMATCH')
-  end)()" show-keys 2>&1 || true; } | grep -m1 -oP 'WEZMATCH<\K[^>]+'
+  end)()"
+  # Try every available build: under WSL the Linux wezterm may be the mux-only
+  # install (no wezterm-gui, so show-keys cannot run) while wezterm.exe works.
+  # -n skips the Windows build's config the way /dev/null does for the Linux
+  # build (it cannot open WSL's /dev/null).
+  local -a probes=()
+  command -v wezterm &>/dev/null && probes+=("wezterm --config-file /dev/null")
+  command -v wezterm.exe &>/dev/null && probes+=("wezterm.exe -n")
+  local probe match
+  for probe in "${probes[@]}"; do
+    # wezterm exits non-zero because the probe's error() "fails" the config
+    # override — that is expected, so mask it under pipefail.
+    match=$({ $probe --config "$probe_lua" show-keys 2>&1 || true; } \
+      | grep -m1 -oP 'WEZMATCH<\K[^>]+') && { echo "$match"; return 0; }
+  done
+  return 1
 }
 wez_done=0
 wez_state="$title"
