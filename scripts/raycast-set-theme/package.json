@@ -1,0 +1,31 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "set-theme",
+  "title": "Set Theme",
+  "description": "Switch every app to a desktop theme by running set-theme in WSL",
+  "icon": "icon.png",
+  "author": "local",
+  "license": "MIT",
+  "platforms": ["Windows"],
+  "commands": [
+    {
+      "name": "set-theme",
+      "title": "Set Theme",
+      "description": "Pick a desktop theme and apply it to every app",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "2.12.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "typecheck": "tsc --noEmit"
+  }
+}

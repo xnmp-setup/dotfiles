@@ -676,7 +676,11 @@ typora_temp_beside() {
 
 # typora_theme_running -> success while a Typora process is alive.
 typora_theme_running() {
-  command -v pgrep &>/dev/null && pgrep -x Typora &>/dev/null
+  command -v pgrep &>/dev/null && pgrep -x Typora &>/dev/null && return 0
+  # Under WSL a Windows Typora is invisible to pgrep.
+  command -v tasklist.exe &>/dev/null \
+    && tasklist.exe /FI "IMAGENAME eq Typora.exe" /NH 2>/dev/null | tr -d '\r' \
+      | grep -qi '^Typora\.exe '
 }
 
 # profile.data is the JSON settings object, hex-encoded as ASCII.

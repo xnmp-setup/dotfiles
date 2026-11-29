@@ -73,15 +73,14 @@ desktop_color_scheme_update_gtk_ini() {
 }
 
 desktop_color_scheme_apply() {
-  local mode="$1" prefer_dark use_light writable current mapped file os_name
+  local mode="$1" prefer_dark writable current mapped file os_name
   local config_root="${XDG_CONFIG_HOME:-$HOME/.config}"
   local schema=org.gnome.desktop.interface
-  local registry_key='HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
   desktop_color_scheme_applied=()
   desktop_color_scheme_error=""
   case "$mode" in
-    light) prefer_dark=false; use_light=1 ;;
-    dark) prefer_dark=true; use_light=0 ;;
+    light) prefer_dark=false ;;
+    dark) prefer_dark=true ;;
     *) desktop_color_scheme_error="invalid desktop colour scheme: $mode"; return 1 ;;
   esac
 
@@ -117,13 +116,8 @@ desktop_color_scheme_apply() {
     fi
   fi
 
-  # Windows/WSL registry integration is untested here; reg.exe is optional.
-  if command -v reg.exe >/dev/null 2>&1; then
-    if reg.exe add "$registry_key" /v AppsUseLightTheme /t REG_DWORD /d "$use_light" /f >/dev/null 2>&1 \
-      && reg.exe add "$registry_key" /v SystemUsesLightTheme /t REG_DWORD /d "$use_light" /f >/dev/null 2>&1; then
-      desktop_color_scheme_applied+=("Windows AppsUseLightTheme" "Windows SystemUsesLightTheme")
-    fi
-  fi
+  # Windows (from WSL) is handled by windows_theme_set_colour_mode in
+  # lib/windows-theme.sh, gated on a resolved Windows home.
 
   (( ${#desktop_color_scheme_applied[@]} > 0 )) && return 0
   desktop_color_scheme_error="nothing was available to apply the desktop colour scheme"

@@ -48,6 +48,12 @@ source "$set_theme_script_dir/lib/typora-theme.sh"
 source "$set_theme_script_dir/lib/scrivo-theme.sh"
 # shellcheck source=lib/youtube-music-theme.sh
 source "$set_theme_script_dir/lib/youtube-music-theme.sh"
+# shellcheck source=lib/windows-theme.sh
+source "$set_theme_script_dir/lib/windows-theme.sh"
+
+# Under WSL, the Windows user profile; empty elsewhere. Gates every
+# Windows-side section below.
+windows_home=$(windows_theme_home 2>/dev/null) || windows_home=""
 
 usage() {
   cat <<'EOF'
@@ -296,13 +302,19 @@ fi
 # Prints the builtin's real name on success. The sed keeps the line's
 # indentation: inside the appearance module the assignment is indented.
 wez_builtin_scheme() {
-  command -v wezterm &>/dev/null || return 1
+  # Under WSL only the Windows build may exist; -n skips its config the way
+  # /dev/null does for the Linux build (it cannot open WSL's /dev/null).
+  local wez_probe=(wezterm --config-file /dev/null)
+  if ! command -v wezterm &>/dev/null; then
+    command -v wezterm.exe &>/dev/null || return 1
+    wez_probe=(wezterm.exe -n)
+  fi
   local want
   want=$(echo "$1" | tr '[:upper:]' '[:lower:]' | tr -cs '[:alnum:]' ' ' | sed 's/^ *//; s/ *$//')
   # wezterm exits non-zero because the probe's error() "fails" the config
   # override — that is expected, so mask it under pipefail; grep's status
   # (match found or not) is the function's result.
-  { wezterm --config-file /dev/null --config "status_update_interval=(function()
+  { "${wez_probe[@]}" --config "status_update_interval=(function()
     local schemes = wezterm.color.get_builtin_schemes()
     local function norm(s) return (s:lower():gsub('%W+',' '):gsub('^ +',''):gsub(' +$','')) end
     for _, suffix in ipairs({'', ' gogh', ' base16', ' terminal sexy'}) do
@@ -392,28 +404,45 @@ else
 fi
 
 # --- Obsidian ---
-config="$HOME/Vaults/Technical Vault/.obsidian/appearance.json"
-if [[ -f "$config" ]]; then
-  # Light themes get moonstone, dark ones obsidian
-  obs_mode="obsidian"
-  desktop_theme_is_light "$slug" && obs_mode="moonstone"
-
-  if grep -q '"cssTheme"' "$config"; then
-    sed -i "s|\"cssTheme\": \"[^\"]*\"|\"cssTheme\": \"$title\"|" "$config"
+# The WSL/Linux vault, plus every vault Windows Obsidian knows about (its
+# obsidian.json registry).
+obsidian_vaults=("$HOME/Vaults/Technical Vault")
+if [[ -n "$windows_home" ]]; then
+  while IFS= read -r obs_vault; do
+    obsidian_vaults+=("$obs_vault")
+  done < <(windows_theme_obsidian_vaults "$windows_home/AppData/Roaming/obsidian/obsidian.json")
+fi
+# Light themes get moonstone, dark ones obsidian
+obs_mode="obsidian"
+desktop_theme_is_light "$slug" && obs_mode="moonstone"
+obs_accent=$(css_var "$HOME/.config/tauri-explorer/themes/$slug.css" accent)
+obs_done=()
+for obs_vault in "${obsidian_vaults[@]}"; do
+  config="$obs_vault/.obsidian/appearance.json"
+  obs_name=$(basename -- "$obs_vault")
+  if [[ ! -f "$config" ]]; then
+    skipped+=("Obsidian (no config at $config)")
+  elif ! grep -q '"cssTheme"' "$config"; then
+    skipped+=("Obsidian $obs_name (no cssTheme key in appearance.json)")
+  else
+    # The mode and accent always follow; the community theme only when the
+    # vault has it, since Obsidian loads those from <vault>/.obsidian/themes.
+    if [[ -d "$obs_vault/.obsidian/themes/$title" ]]; then
+      sed -i "s|\"cssTheme\": \"[^\"]*\"|\"cssTheme\": \"$title\"|" "$config"
+    else
+      skipped+=("Obsidian $obs_name theme ('$title' not installed in the vault; mode and accent set)")
+    fi
     sed -i "s|\"theme\": \"[^\"]*\"|\"theme\": \"$obs_mode\"|" "$config"
-    obs_palette="$HOME/.config/tauri-explorer/themes/$slug.css"
-    obs_accent=$(css_var "$obs_palette" accent)
     if [[ -n "$obs_accent" ]] && grep -q '"accentColor"' "$config"; then
       sed -i "s|\"accentColor\": \"[^\"]*\"|\"accentColor\": \"$obs_accent\"|" "$config"
     fi
-    echo "  ✓ Obsidian → $title ($obs_mode)"
-    reload+=("Obsidian: restart or toggle in Appearance")
-    ((changed++))
-  else
-    skipped+=("Obsidian (no cssTheme key in appearance.json)")
+    obs_done+=("$obs_name")
   fi
-else
-  skipped+=("Obsidian (no config at $config)")
+done
+if (( ${#obs_done[@]} > 0 )); then
+  echo "  ✓ Obsidian → $title ($obs_mode; $(IFS=','; echo "${obs_done[*]}" | sed 's/,/, /g'))"
+  reload+=("Obsidian: restart or toggle in Appearance")
+  ((changed++))
 fi
 
 # --- Tauri Explorer ---
@@ -483,6 +512,8 @@ typora_roots=()
 while IFS= read -r typora_root; do
   typora_roots+=("$typora_root")
 done < <(typora_config_roots)
+[[ -n "$windows_home" && -d "$windows_home/AppData/Roaming/Typora" ]] \
+  && typora_roots+=("$windows_home/AppData/Roaming/Typora")
 if (( ${#typora_roots[@]} == 0 )); then
   skipped+=("Typora (not installed, or never launched)")
 else
@@ -780,6 +811,14 @@ if desktop_color_scheme_apply "$theme_mode"; then
   ((changed++))
 else
   skipped+=("Desktop colour scheme ($desktop_color_scheme_error)")
+fi
+if [[ -n "$windows_home" ]]; then
+  if windows_theme_set_colour_mode "$theme_mode"; then
+    echo "  ✓ Windows colour mode → $theme_mode (apps and taskbar)"
+    ((changed++))
+  else
+    skipped+=("Windows colour mode ($windows_theme_error)")
+  fi
 fi
 
 # --- Dark Reader (browser extension) ---
@@ -1416,8 +1455,15 @@ fi
 # claude binary, like Starship above: the file is harmless unused.
 claude_terminal_theme="$HOME/.config/ghostty/themes/$title"
 claude_theme="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/themes/desktop.json"
+# The generated file only shows while settings.json selects it; /theme in
+# Claude rewrites that key (e.g. to "light"), silently detaching set-theme.
+# Re-select it, touching no other key.
+claude_settings="$(dirname -- "$(dirname -- "$claude_theme")")/settings.json"
+claude_reselected=0
+claude_select_desktop_theme "$claude_settings" && claude_reselected=1
 if claude_generate_theme "$claude_terminal_theme" "$theme_mode" "Desktop ($title)" "$claude_theme"; then
   echo "  ✓ Claude Code → $slug ($theme_mode)"
+  (( claude_reselected )) && echo "    re-selected theme \"custom:desktop\" in $claude_settings"
   reload+=("Claude Code: recolours live (theme \"custom:desktop\")")
   ((changed++))
 else
@@ -1474,6 +1520,111 @@ elif [[ -d "$theme_dir" ]]; then
   skipped+=("Powerlevel10k (no theme file at $theme_file)")
 else
   skipped+=("Powerlevel10k (no theme dir at $theme_dir)")
+fi
+
+# --- Windows (WSL only) ---
+# Windows apps read their own profile, not the WSL home: WezTerm reads
+# %USERPROFILE%\.config\wezterm, the desktop wallpaper must sit on the Windows
+# filesystem, and Chrome takes its colour from a policy (lib/windows-theme.sh).
+if [[ -n "$windows_home" ]]; then
+  # The WezTerm section above edited the WSL copy; the chezmoi run_after hook
+  # that mirrors it to Windows only runs on apply, so run it now.
+  wez_sync="$set_theme_script_dir/../run_after_sync-windows-wezterm.sh"
+  if (( wez_done )) && [[ -f "$wez_sync" ]]; then
+    if [[ -e "$windows_home/.wezterm.lua" ]]; then
+      # WezTerm prefers %USERPROFILE%\.wezterm.lua, so a stray one shadows the
+      # synced config (and its stale sibling modules) and themes never land.
+      skipped+=("WezTerm (Windows) ($windows_home/.wezterm.lua shadows the synced config; move it aside)")
+    elif sh "$wez_sync" >/dev/null 2>&1; then
+      echo "  ✓ WezTerm (Windows) → $wez_state (synced to $windows_home/.config/wezterm)"
+    else
+      skipped+=("WezTerm (Windows) (sync to $windows_home/.config/wezterm failed)")
+    fi
+  fi
+
+  if [[ -n "$wallpaper_path" ]]; then
+    win_wallpaper_dir="$windows_home/AppData/Local/set-theme/wallpaper"
+    if windows_theme_stage_wallpaper "$wallpaper_path" "$win_wallpaper_dir" \
+      && windows_theme_set_wallpaper "$windows_theme_staged"; then
+      windows_theme_prune_wallpapers "$win_wallpaper_dir" "$windows_theme_staged"
+      echo "  ✓ Windows wallpaper → $(basename "$windows_theme_staged")"
+      ((changed++))
+    else
+      skipped+=("Windows wallpaper ($windows_theme_error)")
+    fi
+  fi
+
+  if [[ -d "$windows_home/AppData/Roaming/tauri-explorer" ]]; then
+    if windows_theme_tauri_explorer "$HOME/.config/tauri-explorer/themes" \
+        "$windows_home/AppData/Roaming/tauri-explorer" "$slug"; then
+      echo "  ✓ Tauri Explorer (Windows) → $slug (reloads live)"
+      ((changed++))
+    else
+      skipped+=("Tauri Explorer (Windows) ($windows_theme_error)")
+    fi
+  fi
+
+  # Raycast "Set Theme" extension (scripts/raycast-set-theme) reads this
+  # catalogue; it is harmless when the extension is not installed.
+  if [[ -d "$windows_home/AppData/Local/Raycast" ]]; then
+    raycast_themes=""
+    while IFS= read -r raycast_slug; do
+      raycast_mode=dark
+      desktop_theme_is_light "$raycast_slug" && raycast_mode=light
+      raycast_themes+="$raycast_slug"$'\t'"$(title_case "$raycast_slug")"$'\t'"$raycast_mode"$'\n'
+    done < <(list_desktop_themes all slug)
+    if windows_theme_raycast_catalog "$windows_home/AppData/Local/set-theme/raycast-themes.json" \
+        "$set_theme_script_dir/set-theme.sh" "$slug" <<<"$raycast_themes"; then
+      echo "  ✓ Raycast theme list → $windows_home/AppData/Local/set-theme/raycast-themes.json"
+    else
+      skipped+=("Raycast theme list ($windows_theme_error)")
+    fi
+  fi
+
+  # Dark Reader in Windows Chrome: needs the bridge the Dark Reader section
+  # above prepared (dr_bridge_prepared) and its state file.
+  win_chrome_data="$windows_home/AppData/Local/Google/Chrome/User Data"
+  if [[ -d "$win_chrome_data" ]] && (( ${dr_bridge_prepared:-0} )); then
+    if windows_theme_darkreader "$HOME/.local/share/darkreader-theme-bridge" \
+        "$windows_home/AppData/Local/set-theme/darkreader" "$win_chrome_data"; then
+      if (( windows_theme_darkreader_loaded )); then
+        echo "  ✓ Dark Reader (Windows Chrome) → $slug (live, through the native bridge)"
+      else
+        echo "  ✓ Dark Reader (Windows Chrome) bridge registered. LOAD THE PATCHED EXTENSION ONCE:"
+        echo "      1. Export settings from the existing Dark Reader, if needed"
+        echo "      2. chrome://extensions: remove the existing Dark Reader"
+        echo "      3. Enable Developer mode, click 'Load unpacked' and select:"
+        echo "         $windows_theme_darkreader_extension"
+        echo "      4. Import the settings you exported"
+        reload+=("Dark Reader (Windows Chrome): complete the one-time Load unpacked setup")
+      fi
+      ((changed++))
+    else
+      skipped+=("Dark Reader (Windows Chrome) ($windows_theme_error)")
+    fi
+  fi
+
+  if [[ -d "$windows_home/AppData/Local/Google/Chrome" ]]; then
+    if win_chrome_colour=$(windows_theme_chrome_frame_hex "$chrome_theme_dir/manifest.json"); then
+      windows_theme_chrome_policy "$win_chrome_colour"
+      case $? in
+        0)
+          echo "  ✓ Chrome (Windows) → $win_chrome_colour (BrowserThemeColor policy)"
+          reload+=("Chrome (Windows): restart Chrome (chrome://restart)")
+          ((changed++))
+          ;;
+        2)
+          echo "    Chrome (Windows) needs a ONE-TIME setup before it follows theme switches."
+          echo "    Run this in an administrator PowerShell, then re-run set-theme $slug:"
+          echo "      $WINDOWS_THEME_CHROME_POLICY_SETUP"
+          skipped+=("Chrome (Windows) ($windows_theme_error)")
+          ;;
+        *) skipped+=("Chrome (Windows) ($windows_theme_error)") ;;
+      esac
+    else
+      skipped+=("Chrome (Windows) (no frame colour in $chrome_theme_dir/manifest.json)")
+    fi
+  fi
 fi
 
 # Chrome is intentionally last: its controlled restart can wait for the browser

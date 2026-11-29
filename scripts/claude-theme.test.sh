@@ -153,4 +153,26 @@ if claude_write_plain_theme sepia x "$existing"; then fail "plain: unknown mode 
 [[ "$(cat "$existing")" == sentinel ]] || fail "a failed run overwrote the existing file"
 [[ -z "$(find "$test_root" -name '.desktop.*')" ]] || fail "temporary file left behind"
 
+# --- settings.json re-selection ---
+sel_dir=$(mktemp -d "$test_root/select.XXXXXX")
+sel="$sel_dir/settings.json"
+printf '{"theme":"light","env":{"A":"1"},"hooks":[1,2]}\n' >"$sel"
+chmod 600 "$sel"
+claude_select_desktop_theme "$sel" || fail "drifted theme not re-selected"
+[[ "$(jq -c '[.theme, .env, .hooks]' "$sel")" == '["custom:desktop",{"A":"1"},[1,2]]' ]] \
+  || fail "re-selection changed other keys: $(cat "$sel")"
+[[ "$(stat -c %a "$sel" 2>/dev/null || stat -f %Lp "$sel")" == 600 ]] || fail "settings.json permissions changed"
+claude_select_desktop_theme "$sel" && fail "already-selected theme reported a change"
+printf '{"env":{}}' >"$sel"
+claude_select_desktop_theme "$sel" || fail "missing theme key not selected"
+[[ "$(jq -r .theme "$sel")" == custom:desktop ]] || fail "missing theme key not set"
+for bad in '{broken' '[1,2]' ''; do
+  printf '%s' "$bad" >"$sel"
+  claude_select_desktop_theme "$sel" && fail "malformed settings accepted: $bad"
+  [[ "$(cat "$sel")" == "$bad" ]] || fail "malformed settings were rewritten: $bad"
+done
+claude_select_desktop_theme "$sel_dir/absent.json" && fail "missing settings.json created"
+[[ ! -e "$sel_dir/absent.json" ]] || fail "settings.json created from nothing"
+[[ -z "$(find "$sel_dir" -name 'settings.json.*')" ]] || fail "temp file left behind"
+
 echo "claude-theme: $count themes OK"

@@ -144,3 +144,22 @@ claude_theme_from_terminal() {
     }
   ' "$1"
 }
+
+# claude_select_desktop_theme <settings.json>: make "theme" select the
+# generated theme ("custom:desktop"), touching no other key. Claude's /theme
+# rewrites that key, which silently detaches it from set-theme. Returns 0 only
+# when it changed the file; a missing, unreadable or malformed file is left as
+# is (non-zero), so a broken settings.json is never replaced.
+claude_select_desktop_theme() {
+  local settings="$1" current tmp
+  [[ -f "$settings" ]] && command -v jq &>/dev/null || return 1
+  current=$(jq -r 'if type == "object" then (.theme // "") else error end' "$settings" 2>/dev/null) || return 1
+  [[ "$current" != "custom:desktop" ]] || return 1
+  tmp=$(mktemp "$settings.XXXXXX") || return 1
+  if jq '.theme = "custom:desktop"' "$settings" >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+    chmod --reference="$settings" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+    mv -f -- "$tmp" "$settings" && return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
