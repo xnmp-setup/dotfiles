@@ -50,7 +50,10 @@ end
 function M.exact_focus_plan(window)
     if not (window and window.mapped) then return nil end
 
-    local plan = { window = window }
+    -- Hyprland's focus dispatcher moves keyboard focus without changing the
+    -- stacking order, so a floating window focused from the keyboard can stay
+    -- buried under its neighbours. Tiled windows never overlap; leave them be.
+    local plan = { window = window, raise = window.floating == true }
     local group = window.group
     if group and group.size > 1 then
         local index = M.group_index(window)

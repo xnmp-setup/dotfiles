@@ -654,6 +654,58 @@ do
         "group_active,focus")
 end
 
+do
+    -- Untiled workspace: every window floats and they overlap.
+    local ws = { id = 1 }
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws)
+    local explorer = window("explorer", "tauri-explorer", ws)
+    terminal.floating, explorer.floating = true, true
+    local hl, control = fake_runtime({
+        active = terminal,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+
+    check("exact floating focus succeeds", window_actions.new(hl).focus_exact(explorer))
+    equal("exact floating focus moves keyboard focus", control.active(), explorer)
+    equal("exact floating focus brings the window to the front", control.top(), explorer)
+end
+
+do
+    local ws = { id = 1 }
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws)
+    local explorer = window("explorer", "tauri-explorer", ws)
+    local hl, control = fake_runtime({
+        active = terminal,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+
+    window_actions.new(hl).focus_exact(explorer)
+    equal("exact tiled focus leaves stacking order alone", #control.dispatches, 1)
+end
+
+do
+    -- The app switcher key is the reported path: F7 on an untiled workspace.
+    local ws = { id = 1 }
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws, 0)
+    local explorer = window("explorer", "tauri-explorer", ws, 1)
+    terminal.floating, explorer.floating = true, true
+    local hl, control = fake_runtime({
+        active = terminal,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+
+    app_switcher.new(hl, window_actions.new(hl)).toggle({
+        name = "tauri-explorer",
+        classes = { ["tauri-explorer"] = true },
+        launch = "tauri-explorer",
+    })()
+    equal("app key focuses its floating window", control.active(), explorer)
+    equal("app key shows its floating window in front", control.top(), explorer)
+end
+
 --------------------------------------------------------------------------------
 -- Startup pairing
 --------------------------------------------------------------------------------
