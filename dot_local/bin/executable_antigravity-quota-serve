@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Serve Antigravity's quota as a T3 Code "http" usage limit source.
+
+T3 Code's Antigravity driver has no limits probe (only Claude and Codex do),
+but T3 can poll any URL returning {"version": 1, "accounts": [...]}. This
+adapter fetches the quota from a running Antigravity language server (the one
+in T3's `antigravity acp` session, or an `agy` CLI session), via the same
+`RetrieveUserQuotaSummary` RPC that agy's /usage screen uses, and reshapes it.
+
+The language server listens on a random localhost port, logged at startup as
+"Language server listening on random port at N for HTTP"; the newest logs are
+tried first. With no Antigravity session running there is nothing to ask, and
+the endpoint answers 503 (T3 then keeps showing its last good reading).
+
+Depends on T3 Code's settings.json having:
+  "usageLimitSources": {"antigravity": {"kind": "http",
+      "url": "http://127.0.0.1:47291/quota", "managementKey": ""}}
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Iterable
+
+DEFAULT_PORT = 47291
+RPC_PATH = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+LISTEN_RE = re.compile(r"Language server listening on random port at (\d+) for HTTP\s*$", re.M)
+LOG_GLOBS = (
+    # T3 Code's Antigravity provider (one directory per provider instance).
+    ".t3/userdata/providers/antigravity/*/antigravity-acp/log/acp-server-*.log",
+    # The agy CLI.
+    ".gemini/antigravity-cli/log/cli-*.log",
+)
+MAX_CANDIDATES = 6
+RPC_TIMEOUT_S = 4.0
+
+WINDOW_KINDS = {"weekly": ("weekly", "Weekly"), "5h": ("session", "5-hour")}
+
+
+# ── Pure domain logic ────────────────────────────────────────────────────────
+
+
+def parse_listen_port(log_text: str) -> int | None:
+    """The HTTP port from the last language-server start in a log, if any."""
+    ports = [int(m) for m in LISTEN_RE.findall(log_text)]
+    port = ports[-1] if ports else None
+    return port if port is not None and 0 < port < 65536 else None
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _iso_or_none(value: Any) -> str | None:
+    """Return value if it is an ISO-8601 timestamp T3 will accept, else None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if parsed.tzinfo is not None else None
+
+
+def _window(bucket: Any) -> dict | None:
+    if not isinstance(bucket, dict):
+        return None
+    fraction = bucket.get("remainingFraction")
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+        return None
+    if fraction != fraction:  # NaN
+        return None
+    used = round(min(100.0, max(0.0, (1.0 - float(fraction)) * 100.0)), 2)
+    raw_window = bucket.get("window")
+    kind, label = WINDOW_KINDS.get(
+        raw_window, ("other", str(bucket.get("displayName") or raw_window or "Limit"))
+    )
+    window_id = str(bucket.get("bucketId") or raw_window or label)
+    out = {"id": window_id, "kind": kind, "label": label, "usedPercent": used}
+    resets_at = _iso_or_none(bucket.get("resetTime"))
+    if resets_at:
+        out["resetsAt"] = resets_at
+    return out
+
+
+def to_t3_quota(summary: Any, instance_id: str | None = "antigravity") -> dict:
+    """Map a RetrieveUserQuotaSummary reply to T3 Code's HttpQuotaResponse.
+
+    One T3 account per Antigravity model group (groups have separate limits).
+    Malformed groups and buckets are dropped rather than failing the whole
+    reply: T3 rejects the entire response if any field fails to decode.
+    """
+    response = summary.get("response") if isinstance(summary, dict) else None
+    groups = response.get("groups") if isinstance(response, dict) else None
+    accounts = []
+    seen_ids: set[str] = set()
+    for index, group in enumerate(groups if isinstance(groups, list) else []):
+        if not isinstance(group, dict):
+            continue
+        buckets = group.get("buckets")
+        windows = [w for w in map(_window, buckets if isinstance(buckets, list) else []) if w]
+        if not windows:
+            continue
+        name = str(group.get("displayName") or "").strip() or f"Group {index + 1}"
+        account_id = f"antigravity-{_slug(name) or index}"
+        if account_id in seen_ids:
+            account_id = f"{account_id}-{index}"
+        seen_ids.add(account_id)
+        account = {"id": account_id, "label": f"Antigravity · {name}", "windows": windows}
+        if instance_id:
+            account["providerInstanceId"] = instance_id
+        accounts.append(account)
+    return {"version": 1, "accounts": accounts}
+
+
+def is_quota_summary(payload: Any) -> bool:
+    """Whether a reply looks like RetrieveUserQuotaSummary (not some other server)."""
+    return (
+        isinstance(payload, dict)
+        and isinstance(payload.get("response"), dict)
+        and isinstance(payload["response"].get("groups"), list)
+    )
+
+
+# ── Infrastructure ───────────────────────────────────────────────────────────
+
+
+def candidate_ports(home: Path) -> list[int]:
+    """Ports from the newest Antigravity logs, newest first, deduplicated."""
+    logs: list[Path] = []
+    for pattern in LOG_GLOBS:
+        logs.extend(home.glob(pattern))
+
+    def mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    ports: list[int] = []
+    for log in sorted(logs, key=mtime, reverse=True)[: MAX_CANDIDATES * 2]:
+        try:
+            port = parse_listen_port(log.read_text(errors="replace"))
+        except OSError:
+            continue
+        if port and port not in ports:
+            ports.append(port)
+    return ports[:MAX_CANDIDATES]
+
+
+def fetch_summary(port: int) -> Any:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{RPC_PATH}",
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=RPC_TIMEOUT_S) as reply:
+        return json.loads(reply.read(1 << 20))
+
+
+def first_summary(ports: Iterable[int]) -> tuple[int, Any] | None:
+    for port in ports:
+        try:
+            payload = fetch_summary(port)
+        except (OSError, ValueError, urllib.error.URLError):
+            continue
+        if is_quota_summary(payload):
+            return port, payload
+    return None
+
+
+class QuotaHandler(BaseHTTPRequestHandler):
+    home: Path = Path.home()
+    instance_id: str | None = "antigravity"
+    last_port: int | None = None
+
+    def do_GET(self) -> None:  # noqa: N802 (http.server API)
+        if self.path.split("?", 1)[0] not in ("/", "/quota"):
+            self._send(404, {"error": "not found"})
+            return
+        cls = type(self)
+        ports = candidate_ports(cls.home)
+        if cls.last_port in ports:
+            ports.remove(cls.last_port)
+            ports.insert(0, cls.last_port)
+        found = first_summary(ports)
+        if found is None:
+            self._send(503, {"error": "No running Antigravity language server answered."})
+            return
+        cls.last_port, summary = found
+        self._send(200, to_t3_quota(summary, cls.instance_id))
+
+    def _send(self, status: int, body: dict) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # quiet: T3 polls often
+        pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="cmd")
+    serve = sub.add_parser("serve", help="serve http://127.0.0.1:PORT/quota (default)")
+    serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    serve.add_argument("--instance-id", default="antigravity",
+                       help="T3 provider instance id to attach bars to ('' for none)")
+    sub.add_parser("print", help="print the T3-shaped quota once and exit")
+    args = parser.parse_args(argv)
+
+    if args.cmd == "print":
+        found = first_summary(candidate_ports(Path.home()))
+        if found is None:
+            print("No running Antigravity language server answered.", file=sys.stderr)
+            return 1
+        print(json.dumps(to_t3_quota(found[1]), indent=2))
+        return 0
+
+    QuotaHandler.instance_id = getattr(args, "instance_id", "antigravity") or None
+    port = getattr(args, "port", DEFAULT_PORT)
+    server = ThreadingHTTPServer(("127.0.0.1", port), QuotaHandler)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

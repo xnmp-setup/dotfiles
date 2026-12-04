@@ -1,0 +1,20 @@
+# Serves Antigravity's quota at http://127.0.0.1:47291/quota for T3 Code's
+# Usage > Limits page (a "usageLimitSources" entry of kind "http" in
+# ~/.t3/userdata/settings.json). The adapter asks a running Antigravity
+# language server (T3's Antigravity session, or agy) and answers 503 when
+# none is running, so it is safe to leave on with neither installed.
+# No systemd (macOS, some WSL images): this unit is inert; run
+# `antigravity-quota-serve` by hand or from launchd instead.
+[Unit]
+Description=Antigravity quota endpoint for T3 Code
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c 'command -v python3 >/dev/null'
+ExecStart=%h/.local/bin/antigravity-quota-serve serve
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target
