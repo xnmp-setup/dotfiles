@@ -178,11 +178,39 @@ function M.new(hl, options)
         return true
     end
 
+    -- Super+F1 reads the workspace as it is on screen rather than trusting
+    -- remembered ownership, which a restart, a session restore or a window
+    -- that arrived already floating can leave out of step with what is shown.
+    -- Anything tiled: float the lot. Everything floating: tile the lot, dialogs
+    -- included. Pinned windows belong to every workspace and are left alone.
     local function toggle()
         local id = workspace_id(visible_workspace())
         if not id then return false end
-        if modes[id] then return disable(id, true) end
-        return enable(id)
+
+        local tiled, floating = 0, {}
+        for _, window in ipairs(hl.get_windows() or {}) do
+            if on_workspace(window, id) and window.mapped and not window.pinned then
+                if window.floating then
+                    floating[#floating + 1] = window
+                else
+                    tiled = tiled + 1
+                end
+            end
+        end
+
+        if tiled > 0 then return enable(id, modes[id]) end
+        if #floating == 0 then
+            -- Nothing to look at: arm or disarm the workspace for new windows.
+            if modes[id] then return disable(id, true) end
+            return enable(id)
+        end
+
+        -- Capture every box before tiling a grouped member updates its peers.
+        for _, window in ipairs(floating) do remember(id, window_id(window), window) end
+        disable(id, false)
+        for _, window in ipairs(floating) do tile(window) end
+        hl.dispatch(hl.dsp.layout("restore"))
+        return true
     end
 
     -- Suspend the opt-out while exposé lays out selectable panes. Ownership

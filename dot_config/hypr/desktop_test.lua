@@ -1122,13 +1122,47 @@ do
     restored.toggle()
     check("Super+F1 tiles adopted windows after a restore",
         not editor.floating and not terminal.floating)
-    check("and leaves windows that floated on their own", dialog.floating)
+    check("and tiles a dialog floating with them", not dialog.floating)
 
     local tiled = window("tiled", "editor", ws, 3)
     local fresh = untiled_modes.new(fake_runtime({ windows = { tiled }, workspace = ws }))
     check("adoption floats a window that came back tiled", fresh.adopt(1, tiled) and tiled.floating)
     check("adoption refuses a special workspace", not fresh.adopt(-98, window("s", "s", ws, 4)))
     check("adoption refuses a missing window", not fresh.adopt(1, nil))
+end
+
+-- Super+F1 trusts the screen: windows floating without any recorded
+-- ownership (a restart, or moved in already floating) still tile.
+do
+    local ws = { id = 1 }
+    local explorer = window("explorer", "tauri-explorer", ws, 0)
+    local browser = window("browser", "google-chrome", ws, 1)
+    local pinned = window("pinned", "mpv", ws, 2)
+    explorer.floating, browser.floating, pinned.floating = true, true, true
+    pinned.pinned = true
+    local hl, control = fake_runtime({
+        active = explorer, windows = { explorer, browser, pinned }, workspace = ws,
+    })
+    local untiled = untiled_modes.new(hl)
+
+    check("an all-floating workspace with no memory toggles", untiled.toggle())
+    check("Super+F1 tiles floating windows it never floated",
+        not explorer.floating and not browser.floating)
+    check("a pinned window is left floating", pinned.floating)
+    check("the workspace is not untiled afterwards", not untiled.is_active(ws))
+    equal("nary restores its tree after tiling",
+        control.dispatches[#control.dispatches].args, "restore")
+
+    untiled.toggle()
+    check("pressing again floats them back", explorer.floating and browser.floating)
+    check("and marks the workspace untiled", untiled.is_active(ws))
+
+    local empty_ws = { id = 4 }
+    local armed = untiled_modes.new(fake_runtime({ windows = {}, workspace = empty_ws }))
+    armed.toggle()
+    check("an empty workspace can be armed for new windows", armed.is_active(empty_ws))
+    armed.toggle()
+    check("and disarmed again", not armed.is_active(empty_ws))
 end
 
 -- A config reload builds a new controller over windows the old one floated.
@@ -1150,7 +1184,7 @@ do
     check("and switching it off after a reload tiles what it floated", reloaded.toggle())
     check("a reload does not strand mode-floated windows",
         not editor.floating and not terminal.floating)
-    check("a reload does not tile windows that floated on their own", dialog.floating)
+    check("switching it off tiles every floating window on screen", not dialog.floating)
 
     local fresh = untiled_modes.new(fake_runtime({ windows = { window("x", "x", ws, 0) }, workspace = ws }))
     check("controllers without shared state start clean", not fresh.is_active(ws))
@@ -1200,7 +1234,7 @@ do
         not tiled.floating)
     check("disabling defers a parked window until it leaves the special workspace",
         second.floating)
-    check("disabling preserves pre-existing floating windows", dialog.floating)
+    check("disabling tiles every floating window on the workspace", not dialog.floating)
     equal("disabling asks nary to restore the saved tree",
         control.dispatches[#control.dispatches].args, "restore")
 
