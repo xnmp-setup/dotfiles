@@ -1114,10 +1114,16 @@ check("overlapping floats keep their left-to-right order",
     }), "h(ghostty explorer chrome)")
 
 do
+    -- Only the arrangement comes from the floats: a narrow float beside a wide
+    -- one still gets an equal tile, however the boxes overlap.
     local tree = nary.from_rects({ R("narrow", 0, 0, 1000, 1000), R("wide", 1000, 0, 3000, 1000) })
-    local narrow = share_of(tree, "narrow")
-    check("tile shares follow floating widths",
-        narrow and math.abs(narrow - 0.25) < 1e-9, true)
+    check("tiles share equally whatever the floating widths", share_of(tree, "narrow"), 0.5)
+    local reported = nary.from_rects({
+        R("explorer", 1199, 1602, 1694, 1404),
+        R("ghostty", 334, 1553, 1181, 1214),
+        R("chrome", 1837, 1554, 1360, 1200),
+    })
+    check("the overlapped middle window is not squeezed", share_of(reported, "explorer"), 1 / 3)
 end
 
 do

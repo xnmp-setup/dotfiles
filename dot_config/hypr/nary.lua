@@ -1339,10 +1339,11 @@ end
 -- recursive XY-cut from document layout analysis. Cut the set in two along
 -- whichever axis separates it most cleanly — a real gap if there is one, else
 -- the least overlap, measured against the windows' typical size on that axis
--- — and recurse into both sides. A window on the left stays on the left, and
--- each side's share of the cut is where the cut actually fell, so tile sizes
--- follow the floating sizes too. Best effort by construction: overlapping
--- windows have no faithful tiling, only a least-bad one.
+-- — and recurse into both sides. A window on the left stays on the left.
+-- Only the arrangement is taken from the floats, never their sizes: where a
+-- cut falls between overlapping windows says little about how big either
+-- should be, so every tile gets an equal share. Best effort by construction:
+-- overlapping windows have no faithful tiling, only a least-bad one.
 --
 -- rects: { { ids = { <stable id>... }, x, y, w, h }... }. ids[1] keys the leaf;
 -- several ids are one tab group sharing a tile. Pure: no ctx, no Hyprland.
@@ -1374,11 +1375,9 @@ local function cut_along(rects, ax)
     for i = 1, n - 1 do
         -- Positive: how far the two sides overlap. Negative: the gap between.
         local score = (prefix_end[i] - suffix_start[i + 1]) / typical
-        if not best or score < best.score then
-            best = { index = i, score = score, at = (prefix_end[i] + suffix_start[i + 1]) / 2 }
-        end
+        if not best or score < best.score then best = { index = i, score = score } end
     end
-    best.sorted, best.lo, best.len = sorted, lo, len
+    best.sorted = sorted
     return best
 end
 
@@ -1399,35 +1398,13 @@ local function xy_cut(rects)
     for i, rect in ipairs(cut.sorted) do
         if i <= cut.index then before[#before + 1] = rect else after[#after + 1] = rect end
     end
-    local function extent(side, edge)
-        local value
-        for _, rect in ipairs(side) do
-            local here = (edge == "start") and rect[cut.lo] or (rect[cut.lo] + rect[cut.len])
-            if value == nil or (edge == "start" and here < value) or (edge == "stop" and here > value) then
-                value = here
-            end
-        end
-        return value
-    end
-
     local children = {}
-    local parts = {
-        { side = before, share = cut.at - extent(before, "start") },
-        { side = after,  share = extent(after, "stop") - cut.at },
-    }
-    for _, part in ipairs(parts) do
-        local child = xy_cut(part.side)
-        local share = math.max(part.share, 1)
-        -- Same axis twice is one row, not a row inside a row: splice it in,
-        -- splitting this side's share among its children by their weights.
+    for _, side in ipairs({ before, after }) do
+        local child = xy_cut(side)
+        -- Same axis twice is one row, not a row inside a row: splice it in.
         if is_container(child) and child.orient == orient then
-            local ws, total = weights(child.children)
-            for i, grandchild in ipairs(child.children) do
-                grandchild.weight = share * ws[i] / total
-                children[#children + 1] = grandchild
-            end
+            for _, grandchild in ipairs(child.children) do children[#children + 1] = grandchild end
         else
-            child.weight = share
             children[#children + 1] = child
         end
     end
@@ -1447,7 +1424,6 @@ local function from_rects(rects)
     if #usable == 0 then return nil end
     local tree = xy_cut(usable)
     if is_leaf(tree) then tree = { kind = "container", orient = "h", children = { tree } } end
-    tree.weight = nil
     return tree
 end
 
