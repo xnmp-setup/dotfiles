@@ -209,6 +209,33 @@ function M.new(hl, options)
         end
     end
 
+    -- Ownership lives in memory and dies with the compositor, while session
+    -- restore brings the windows back floating. The session asks `owns` when
+    -- saving and hands each such window back to `adopt` when restoring, so
+    -- Super+F1 can still tile what the mode floated before a logout.
+    local function owns(window)
+        local identity = window_id(window)
+        return identity ~= nil and owner_of(identity) ~= nil
+    end
+
+    local function adopt(id, window)
+        local identity = window_id(window)
+        if not (type(id) == "number" and id > 0 and identity and window and window.mapped) then
+            return false
+        end
+        local mode = modes[id]
+        if not mode then
+            mode = { owned = {}, suspended = false }
+            modes[id] = mode
+        end
+        mode.owned[identity] = true
+        pending_tile[identity] = nil
+        if not window.floating then
+            hl.dispatch(hl.dsp.window.float({ action = "on", window = window }))
+        end
+        return true
+    end
+
     hl.on("window.open", function(window)
         local id = workspace_id(window and window.workspace)
         local mode = id and modes[id]
@@ -267,6 +294,8 @@ function M.new(hl, options)
     return {
         toggle = toggle,
         begin_selection = begin_selection,
+        owns = owns,
+        adopt = adopt,
         is_active = function(workspace)
             local id = type(workspace) == "number" and workspace
                 or workspace_id(workspace or visible_workspace())

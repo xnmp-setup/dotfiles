@@ -66,10 +66,24 @@ local terminal_groups = require("terminal_grouping")
 -- missing after a partial `chezmoi apply`) would abort config evaluation and
 -- leave a Hyprland with no binds and no way to open a window. Session restore
 -- is a convenience; it does not get to take the desktop down with it.
+-- Untiled mode is built further down; session restore only reaches it at save
+-- and restore time, long after the config has been read. Its failures stay
+-- its own: a throw falls back to a plain float rather than aborting a restore.
+local untiled
 local session_ok, session_module = pcall(function()
     return require("session_restore").new(hl, {
         wezterm_command = wezterm_launcher.launch,
         wezterm_restore_command = wezterm_launcher.restore_window,
+        untiled_owns = function(window)
+            local ok, owned = pcall(function() return untiled and untiled.owns(window) end)
+            return ok and owned or false
+        end,
+        untiled_adopt = function(workspace_id, window)
+            local ok, adopted = pcall(function()
+                return untiled and untiled.adopt(workspace_id, window)
+            end)
+            return ok and adopted or false
+        end,
     })
 end)
 if session_ok then
@@ -486,7 +500,7 @@ hl.window_rule({ name = "thunar-dialog-center", match = { class = "[Tt]hunar", t
 -- package.loaded outlives `hyprctl reload` (see the module reset at the top),
 -- so which windows untiled mode floated survives one; the code still reloads.
 package.loaded["untiled_mode.state"] = package.loaded["untiled_mode.state"] or {}
-local untiled = require("untiled_mode").new(hl, {
+untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
     state = package.loaded["untiled_mode.state"],
 })
