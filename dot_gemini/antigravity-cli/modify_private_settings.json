@@ -1,0 +1,18 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  The Antigravity CLI (agy) owns this file: it saves /config choices and
+  trusted workspaces here, and set-theme writes colorScheme (see
+  scripts/lib/agy-theme.sh). So only statusLine is managed and every other
+  key is kept. statusline.py appends Claude Code's quota pace line under
+  agy's built-in status line. A file that is not valid JSON fails the apply
+  instead of being replaced; agy also reports it at startup.
+*/ -}}
+{{- $settings := dict -}}
+{{- if .chezmoi.stdin | trim -}}
+{{-   $settings = fromJson .chezmoi.stdin -}}
+{{- end -}}
+{{- $settings = setValueAtPath "statusLine" (dict
+      "type" "command"
+      "command" "~/.gemini/antigravity-cli/statusline.py"
+      "stack_with_default" true) $settings -}}
+{{- toPrettyJson "  " $settings -}}

@@ -60,6 +60,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -90,6 +91,8 @@ SESSION_PACE_FLOOR = 10.0
 # full week), so the first messages after a reset don't flag red.
 WEEK_PACE_FLOOR = 2.0
 STATE_VERSION = 3
+DEFAULT_PROVIDER = "claude"
+PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 HISTORY_VERSION = 2
 # A session whose reading has not changed for this long is forgotten; if it
 # renders again it is a first sighting, whose reading has no known age.
@@ -453,11 +456,13 @@ def clean_samples(samples: object) -> list:
 
 # ---------------------------------------------------------- persistence -----
 
-def state_path() -> Path:
+def state_path(provider: str = DEFAULT_PROVIDER) -> Path:
+    """Per-provider state: quotas of different providers never mix."""
     root = os.environ.get("XDG_STATE_HOME", "").strip() or os.path.join(
         os.path.expanduser("~"), ".local", "state"
     )
-    return Path(root) / "claude-statusline" / "quota-pace.json"
+    name = "quota-pace.json" if provider == DEFAULT_PROVIDER else f"quota-pace-{provider}.json"
+    return Path(root) / "claude-statusline" / name
 
 
 def _finite(raw: object) -> float:
@@ -571,25 +576,34 @@ def history_path() -> Path:
     return Path(root) / "statusbar-ai-usage" / "history.json"
 
 
-def load_history(path: Path) -> list:
-    """The bar's Claude samples; only v2 histories hold endpoint readings alone."""
+def load_history(path: Path, provider: str = DEFAULT_PROVIDER) -> list:
+    """The bar's samples for provider; only v2 histories hold endpoint readings alone."""
     try:
         if path.stat().st_size > 1_048_576:
             return []
         raw = json.loads(path.read_text())
         if raw.get("version") != HISTORY_VERSION:
             return []
-        return clean_samples(raw["providers"]["claude"])
+        return clean_samples(raw["providers"][provider])
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
 
 
-def main(argv: list) -> int:
-    theme = "dark"
-    if "--theme" in argv:
-        i = argv.index("--theme")
+def _option(argv: list, name: str, default: str) -> str:
+    if name in argv:
+        i = argv.index(name)
         if i + 1 < len(argv):
-            theme = argv[i + 1]
+            return argv[i + 1]
+    return default
+
+
+def main(argv: list) -> int:
+    theme = _option(argv, "--theme", "dark")
+    # Other status lines (the Antigravity CLI's) feed their quota through the
+    # same payload shape; each provider keeps its own state and bar history.
+    provider = _option(argv, "--provider", DEFAULT_PROVIDER)
+    if not PROVIDER_RE.fullmatch(provider):
+        return 0
     try:
         payload = json.load(sys.stdin)
     except ValueError:
@@ -597,13 +611,13 @@ def main(argv: list) -> int:
     reading = parse_reading(payload, time.time())
     if reading is None:
         return 0
-    path = state_path()
+    path = state_path(provider)
     with locked(path):
         prev = load_state(path)
         state = observe(prune(prev, reading.now), reading)
         if state != prev:
             save_state(path, state)
-    pace = pace_for(reading, state, load_history(history_path()))
+    pace = pace_for(reading, state, load_history(history_path(), provider))
     sys.stdout.write(render(pace, theme))
     return 0
 

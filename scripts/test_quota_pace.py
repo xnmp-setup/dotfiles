@@ -499,9 +499,9 @@ class Cli(unittest.TestCase):
         """Expected on-track %: share of the weekly window elapsed by now."""
         return round((self.now - (self.reset - 7 * DAY)) / (7 * DAY) * 100)
 
-    def cli(self, stdin):
+    def cli(self, stdin, *args):
         out = subprocess.run(
-            [sys.executable, str(SCRIPT), "--theme", "light"],
+            [sys.executable, str(SCRIPT), "--theme", "light", *args],
             input=stdin, capture_output=True, text=True, env=self.env, timeout=10,
         )
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -542,6 +542,25 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cli(self.payload(30)), f"0/98 today · 30/{self.wtd()}% wtd")
         (Path(self.tmp.name) / "statusbar-ai-usage" / "history.json").write_text("[[[")
         self.assertEqual(self.cli(self.payload(30)), f"0/98 today · 30/{self.wtd()}% wtd")
+
+    def test_providers_keep_separate_state_and_history(self):
+        # Claude's bar history and session readings must not shape another
+        # provider's pace, nor the other way round.
+        self.history([[self.midnight - 5 * HOUR, 20.0, None], [self.now - 60, 30.0, None]])
+        self.assertEqual(self.cli(self.payload(30), "--provider", "antigravity-gemini"),
+                         f"0/98 today · 30/{self.wtd()}% wtd")
+        self.assertEqual(self.cli(self.payload(40), "--provider", "antigravity-gemini"),
+                         f"70/98 today · 40/{self.wtd()}% wtd")
+        self.assertEqual(self.cli(self.payload(30)), f"70/112 today · 30/{self.wtd()}% wtd")
+        state = Path(self.tmp.name) / "claude-statusline"
+        self.assertTrue((state / "quota-pace-antigravity-gemini.json").is_file())
+        self.assertTrue((state / "quota-pace.json").is_file())
+
+    def test_unsafe_provider_name_prints_nothing_and_writes_nothing(self):
+        for name in ["../x", "", "A", "a/b", "x" * 65]:
+            with self.subTest(name=name):
+                self.assertEqual(self.cli(self.payload(30), "--provider", name), "")
+        self.assertFalse((Path(self.tmp.name) / "claude-statusline").exists())
 
     def test_corrupt_or_old_state_file_is_ignored(self):
         path = Path(self.tmp.name) / "claude-statusline" / "quota-pace.json"

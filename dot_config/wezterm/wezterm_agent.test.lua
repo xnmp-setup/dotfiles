@@ -132,6 +132,8 @@ eq('mark done/plain pane untouched', agent.status_of(23, {}), nil)
 
 eq('page keys/zsh scroll', agent.page_keys_scroll_terminal(pane(1, '/usr/bin/zsh')), true)
 eq('page keys/codex scroll', agent.page_keys_scroll_terminal(pane(2, '/usr/bin/node', { agent_kind = 'codex' })), true)
+eq('page keys/agy scroll', agent.page_keys_scroll_terminal(pane(4, '/usr/bin/agy')), true)
+eq('page keys/agy.exe scroll', agent.page_keys_scroll_terminal(pane(5, 'C:\\Users\\u\\agy.exe')), true)
 eq('page keys/other app passes through', agent.page_keys_scroll_terminal(pane(3, '/usr/bin/micro')), false)
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
