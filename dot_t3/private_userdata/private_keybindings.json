@@ -466,5 +466,18 @@
   {
     "key": "alt+t",
     "command": "terminal.toggle"
+  },
+  {
+    "key": "mod+t",
+    "command": "chat.newLocal",
+    "when": "!terminalFocus"
+  },
+  {
+    "key": "mod+pageup",
+    "command": "thread.previous"
+  },
+  {
+    "key": "mod+pagedown",
+    "command": "thread.next"
   }
 ]
