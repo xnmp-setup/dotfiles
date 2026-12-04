@@ -25,22 +25,22 @@ hs.hotkey.bind({ "alt" }, "n", function() windowCycling.cycleOrRun("Lite XL", "L
 
 
 ---------- Window movement hotkeys (with quadrant chords) ----------
--- Pressing two arrows within 100ms snaps to a quadrant:
+-- Pressing two arrows within 100ms snaps to a corner, half wide and
+-- CORNER_HEIGHT tall (top corners top-anchored, bottom corners bottom-anchored):
 --   Up+Left = top-left, Up+Right = top-right
 --   Down+Left = bottom-left, Down+Right = bottom-right
--- (each half the screen wide, 60% tall)
 -- A single arrow (no second press within 100ms) does its original action.
+-- Hyprland mirrors this for floating windows: dot_config/hypr/floating_snap.lua.
 
 local arrowChord = { pending = nil, timer = nil }
 local CHORD_TIMEOUT = 0.1  -- 100ms
+local CORNER_HEIGHT = 0.6
 
--- Quadrants are 60% tall, so top and bottom ones overlap in the middle.
-local QUADRANT_H = 0.6
 local quadrantActions = {
-  ["Up+Left"]    = function() helpers.snap(hs.window.focusedWindow(), 0,   0,              0.5, QUADRANT_H) end,
-  ["Up+Right"]   = function() helpers.snap(hs.window.focusedWindow(), 0.5, 0,              0.5, QUADRANT_H) end,
-  ["Down+Left"]  = function() helpers.snap(hs.window.focusedWindow(), 0,   1 - QUADRANT_H, 0.5, QUADRANT_H) end,
-  ["Down+Right"] = function() helpers.snap(hs.window.focusedWindow(), 0.5, 1 - QUADRANT_H, 0.5, QUADRANT_H) end,
+  ["Up+Left"]    = function() helpers.snap(hs.window.focusedWindow(), 0,   0,                 0.5, CORNER_HEIGHT) end,
+  ["Up+Right"]   = function() helpers.snap(hs.window.focusedWindow(), 0.5, 0,                 0.5, CORNER_HEIGHT) end,
+  ["Down+Left"]  = function() helpers.snap(hs.window.focusedWindow(), 0,   1 - CORNER_HEIGHT, 0.5, CORNER_HEIGHT) end,
+  ["Down+Right"] = function() helpers.snap(hs.window.focusedWindow(), 0.5, 1 - CORNER_HEIGHT, 0.5, CORNER_HEIGHT) end,
 }
 
 local singleArrowActions = {

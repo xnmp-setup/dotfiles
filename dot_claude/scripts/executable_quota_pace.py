@@ -13,7 +13,7 @@ today - usage since local midnight / today's allowance. The allowance spreads
         the weekly reset, and takes today's share; frugal days earlier in the
         week raise it above 100, heavy days lower it.
 wtd   - week to date: percent of the 7-day limit used / percent an even pace
-        would have used by the end of today.
+        would have used by now (it rises continuously, not once a day).
 ses   - percent of the 5-hour limit used / percent of the session elapsed
         (the usage that would be on track: 80 with an hour to go).
 
@@ -47,8 +47,9 @@ there is. That fallback cannot detect an early reset, so its figures carry on
 from before one until the window rolls over.
 
 Days and resets: "today" begins at local midnight, or at the window's start
-or a detected reset if later; the allowance and the on-track figure are
-measured over the window from that point.
+or a detected reset if later; the allowance is measured over the window from
+that point. The on-track figure is measured from the window's start or the
+last detected reset.
 
 Prints nothing when the payload has no weekly limit (API-key or third-party
 model sessions), and omits "ses" when there is no open 5-hour window.
@@ -85,6 +86,9 @@ SESSION_CRITICAL = 0.9  # -> red
 # Colouring only: judge pace against at least this much of the session (the
 # first half hour), so a first message doesn't flag red against ~0% on track.
 SESSION_PACE_FLOOR = 10.0
+# Likewise for the week: judge against at least the first ~3.4 hours (2% of a
+# full week), so the first messages after a reset don't flag red.
+WEEK_PACE_FLOOR = 2.0
 STATE_VERSION = 3
 HISTORY_VERSION = 2
 # A session whose reading has not changed for this long is forgotten; if it
@@ -163,7 +167,7 @@ class Series:
 @dataclass(frozen=True)
 class Pace:
     used: float                         # weekly used %
-    on_track: float                     # weekly % an even pace allows by end of today
+    on_track: float                     # weekly % an even pace allows by now
     day_used: float                     # today's usage, 100 = one even day
     day_quota: float                    # today's allowance, same units
     session_used: Optional[float] = None   # % of the 5-hour limit used (0..100)
@@ -304,7 +308,7 @@ def compute_pace(
         session_quota = min(100.0, max(0.0, (now - five.start) / FIVE_HOURS * 100.0))
     return Pace(
         used=used,
-        on_track=(day_end - epoch) / max(1.0, resets_at - epoch) * 100.0,
+        on_track=min(100.0, max(0.0, (now - epoch) / max(1.0, resets_at - epoch) * 100.0)),
         day_used=(used - baseline) * UNITS_PER_WEEK_PCT,
         day_quota=max(0.0, 100.0 - baseline) * today_share * UNITS_PER_WEEK_PCT,
         session_used=session_used,
@@ -361,7 +365,8 @@ def render(pace: Pace, theme: str = "dark") -> str:
 
     parts = [
         pair("today", pace.day_used, pace.day_quota),
-        pair("wtd", pace.used, pace.on_track, "%"),
+        pair("wtd", pace.used, pace.on_track, "%",
+             level=severity(pace.used, max(pace.on_track, WEEK_PACE_FLOOR))),
     ]
     if pace.session_used is not None and pace.session_quota is not None:
         # Worse of: ahead of the on-track pace, or nearly out of session.

@@ -19,6 +19,8 @@ for _, module in ipairs({
     "display_mirror",
     "expose",
     "untiled_mode",
+    "floating_snap",
+    "mission_control",
     "wezterm_launcher",
     "workspace_catalog",
     "session_model",
@@ -86,6 +88,9 @@ else
     }
 end
 local navigation      = require("window_navigation").new(hl, nary, group_actions)
+local floating_snap   = require("floating_snap").new(hl, {
+    cross_monitor = navigation.cross_monitor,
+})
 local resize          = require("window_resize").new(hl)
 local scratchpad      = require("scratchpad").new(hl, window_actions)
 
@@ -478,12 +483,24 @@ hl.window_rule({ name = "imv-size",   match = { class = "^imv$" }, size = "75% 7
 hl.window_rule({ name = "thunar-dialog-float",  match = { class = "[Tt]hunar", title = "negative:.*[Tt]hunar.*" }, float = true })
 hl.window_rule({ name = "thunar-dialog-center", match = { class = "[Tt]hunar", title = "negative:.*[Tt]hunar.*" }, center = true })
 
+-- package.loaded outlives `hyprctl reload` (see the module reset at the top),
+-- so which windows untiled mode floated survives one; the code still reloads.
+package.loaded["untiled_mode.state"] = package.loaded["untiled_mode.state"] or {}
 local untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
+    state = package.loaded["untiled_mode.state"],
+})
+-- F1 on an untiled workspace spreads its floats like macOS Mission Control
+-- rather than tiling them; see mission_control.lua.
+local mission_control = require("mission_control").new(hl, {
+    work_area = function(monitor)
+        return (require("floating_snap").live_geometry(hl, monitor))
+    end,
 })
 local expose = exposes.new(hl, {
     dissolve_lone_groups = group_actions.dissolve_lone_groups,
     untiled = untiled,
+    spread = mission_control.spread,
 })
 
 local app_switcher = app_switchers.new(hl, window_actions, {
@@ -561,10 +578,17 @@ hl.bind(mainMod .. " + down",  hl.dsp.focus({ direction = "down" }))
 -- instead: half-left <- full -> half-right (top/bottom vertically), the empty
 -- half showing wallpaper; pressing into the side it already occupies steps off
 -- the edge onto the next monitor, same as above.
-hl.bind(mainMod .. " + CTRL + left",  navigation.untab_or_step("left"))
-hl.bind(mainMod .. " + CTRL + right", navigation.untab_or_step("right"))
-hl.bind(mainMod .. " + CTRL + up",    navigation.untab_or_step("up"))
-hl.bind(mainMod .. " + CTRL + down",  navigation.untab_or_step("down"))
+--
+-- A FLOATING window (an untiled workspace, Cmd-F1) snaps instead, as the
+-- Hammerspoon binds do on macOS: half -> third -> next monitor sideways, Up
+-- for top-centre/maximise, Down to undo Up, and two arrows together for a
+-- 60%-tall corner. See floating_snap.lua.
+for _, dir in ipairs({ "left", "right", "up", "down" }) do
+    local step = navigation.untab_or_step(dir)
+    hl.bind(mainMod .. " + CTRL + " .. dir, function()
+        if not floating_snap.press(dir) then step() end
+    end)
+end
 
 -- Same step through the tree, with the un-tab suppressed: a tab strip travels
 -- as one tile instead of the focused tab leaving it. nary already moves whole

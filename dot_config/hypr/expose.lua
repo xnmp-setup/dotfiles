@@ -129,9 +129,12 @@ function M.new(hl, options)
 
     local function unfold()
         busy = true
-        local resume = options.untiled and options.untiled.begin_selection()
+        -- An untiled workspace spreads its floats Mission Control-style when a
+        -- spreader is wired in; otherwise it is tiled for the selection.
+        local spreading = options.spread and options.untiled and options.untiled.is_active()
+        local resume = not spreading and options.untiled and options.untiled.begin_selection()
         local groups = tabbed_groups()
-        if #groups == 0 and not resume then busy = false; return false end
+        if #groups == 0 and not resume and not spreading then busy = false; return false end
 
         for _, group in ipairs(groups) do
             local size = group.anchor.size
@@ -166,9 +169,12 @@ function M.new(hl, options)
                 end
             end
         end
+        -- After the tab grids, so freed tabs spread as windows of their own.
+        local unspread = spreading and options.spread() or nil
         busy = false
+        if spreading and not unspread and #groups == 0 then return false end
 
-        local view = { groups = groups, resume = resume }
+        local view = { groups = groups, resume = resume, unspread = unspread }
         exposed, armed = view, false
         hl.timer(function() if exposed == view then armed = true end end, {
             timeout = 120,
@@ -189,6 +195,9 @@ function M.new(hl, options)
         hl.unbind(select_button)
 
         busy = true
+        -- Back to the pre-spread boxes first: folding tabs back relies on the
+        -- grid positions they were unfolded into.
+        if view.unspread then view.unspread() end
         for _, group in ipairs(groups) do
             local merged, raise = 0, 1
             for index, window in ipairs(group.rest) do
@@ -227,7 +236,7 @@ function M.new(hl, options)
         local resumed = view.resume and view.resume()
         if selected and selected.mapped then
             hl.dispatch(hl.dsp.focus({ window = selected }))
-            if resumed then
+            if resumed or view.unspread then
                 hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = selected }))
             end
         end
