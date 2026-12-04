@@ -502,6 +502,7 @@ hl.window_rule({ name = "thunar-dialog-center", match = { class = "[Tt]hunar", t
 package.loaded["untiled_mode.state"] = package.loaded["untiled_mode.state"] or {}
 untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
+    arrange_layout = function(id, rects) return nary.arrange(nary.space(id), rects) end,
     state = package.loaded["untiled_mode.state"],
 })
 -- F1 on an untiled workspace spreads its floats like macOS Mission Control

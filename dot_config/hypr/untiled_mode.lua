@@ -25,6 +25,8 @@ end
 
 --- @param options table|nil {
 ---   hold_layout = function(workspace_id),
+---   arrange_layout = function(workspace_id, rects): stage a tiling drawn from
+---     floating boxes, put in place by the layout("restore") after tiling,
 ---   state = table that outlives this controller,
 --- }
 --- `hyprctl reload` builds a new controller while the windows it floated stay
@@ -68,6 +70,30 @@ function M.new(hl, options)
         for _, workspace_geometries in pairs(geometries) do
             workspace_geometries[identity] = nil
         end
+    end
+
+    -- One box per tile: a tab group floats as one window, so its members share
+    -- a box and become one leaf holding all of them, visible tab first.
+    local function layout_rects(windows)
+        local rects, seen = {}, {}
+        for _, window in ipairs(windows) do
+            local group = window.group
+            local tile = (group and (group.size or 0) > 1 and group.current) or window
+            local box = copy_geometry(tile)
+            local key = tile.stable_id
+            if box and key ~= nil and not seen[tostring(key)] then
+                seen[tostring(key)] = true
+                local ids = { tostring(key) }
+                if tile ~= window or (group and (group.size or 0) > 1) then
+                    for _, member in ipairs(group.members or {}) do
+                        local member_id = member.stable_id and tostring(member.stable_id)
+                        if member_id and member_id ~= ids[1] then ids[#ids + 1] = member_id end
+                    end
+                end
+                rects[#rects + 1] = { ids = ids, x = box.x, y = box.y, w = box.w, h = box.h }
+            end
+        end
+        return rects
     end
 
     local function visible_workspace()
@@ -205,8 +231,10 @@ function M.new(hl, options)
             return enable(id)
         end
 
-        -- Capture every box before tiling a grouped member updates its peers.
+        -- Capture every box before tiling a grouped member updates its peers,
+        -- and draw the tiling from those boxes so nothing swaps sides.
         for _, window in ipairs(floating) do remember(id, window_id(window), window) end
+        if options.arrange_layout then options.arrange_layout(id, layout_rects(floating)) end
         disable(id, false)
         for _, window in ipairs(floating) do tile(window) end
         hl.dispatch(hl.dsp.layout("restore"))

@@ -1165,6 +1165,35 @@ do
     check("and disarmed again", not armed.is_active(empty_ws))
 end
 
+-- Tiling is drawn from where the floats are: untiled mode hands the layout
+-- one box per tile before tiling and asks it to restore that drawing after.
+do
+    local ws = { id = 1 }
+    local ghostty = window("ghostty", "com.mitchellh.ghostty", ws, 0)
+    local front = window("front", "google-chrome", ws, 1)
+    local back = window("back", "obsidian", ws, 2)
+    ghostty.floating, front.floating, back.floating = true, true, true
+    ghostty.at, ghostty.size = { x = 334, y = 1553 }, { x = 1181, y = 1214 }
+    front.at, front.size = { x = 1837, y = 1554 }, { x = 1360, y = 1200 }
+    back.at, back.size = front.at, front.size
+    group(front, back)
+    local staged
+    local hl, control = fake_runtime({ active = ghostty, windows = { ghostty, front, back }, workspace = ws })
+    untiled_modes.new(hl, {
+        arrange_layout = function(id, rects) staged = { id = id, rects = rects } end,
+    }).toggle()
+
+    check("tiling stages a drawing of the floats", staged ~= nil)
+    equal("for the toggled workspace", staged and staged.id, 1)
+    equal("one box per tile: a tab group is one", staged and #staged.rects, 2)
+    local by_key = {}
+    for _, rect in ipairs(staged and staged.rects or {}) do by_key[rect.ids[1]] = rect end
+    equal("a box carries the window's floating position", by_key.ghostty and by_key.ghostty.x, 334)
+    equal("a group's box holds both tabs", by_key.front and #by_key.front.ids, 2)
+    equal("the drawing is restored after tiling",
+        control.dispatches[#control.dispatches].args, "restore")
+end
+
 -- A config reload builds a new controller over windows the old one floated.
 do
     local ws = { id = 1 }
