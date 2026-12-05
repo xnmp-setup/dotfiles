@@ -240,6 +240,8 @@ function M.build_snapshot(input)
                 size = window.size and { window.size.x or window.size[1], window.size.y or window.size[2] },
                 fullscreen = tonumber(window.fullscreen) or 0,
                 pinned = window.pinned or false,
+                -- Floated by untiled mode rather than floating on its own.
+                untiled = input.untiled and input.untiled(window) or nil,
                 focus_history_id = tonumber(window.focus_history_id),
                 -- HL.Group carries no id of its own. `current` is the active
                 -- member and is the same object for every member, so its
@@ -676,6 +678,7 @@ function M.plan_restore(snapshot, live_windows, options)
                 at = window.at,
                 size = window.size,
                 floating = window.floating or false,
+                untiled = window.untiled or nil,
                 fullscreen = window.fullscreen or 0,
                 pinned = window.pinned or false,
                 group = window.group,

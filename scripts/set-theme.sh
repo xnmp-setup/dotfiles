@@ -18,6 +18,8 @@ source "$set_theme_script_dir/lib/theme-wallpaper.sh"
 source "$set_theme_script_dir/lib/chrome-layout.sh"
 # shellcheck source=lib/chrome-theme.sh
 source "$set_theme_script_dir/lib/chrome-theme.sh"
+# shellcheck source=lib/agy-theme.sh
+source "$set_theme_script_dir/lib/agy-theme.sh"
 # shellcheck source=lib/claude-theme.sh
 source "$set_theme_script_dir/lib/claude-theme.sh"
 # shellcheck source=lib/darkreader-theme.sh
@@ -1410,6 +1412,19 @@ else
   else
     skipped+=("Claude Code ($claude_error; $claude_theme_error)")
   fi
+fi
+
+# --- Antigravity CLI (agy) ---
+# Built-in light/dark scheme from the theme mode (see lib/agy-theme.sh). Not
+# gated on the agy binary, like Starship above: chezmoi already manages this
+# settings file everywhere for the status line, and it is harmless unused.
+agy_settings="$HOME/.gemini/antigravity-cli/settings.json"
+if agy_set_color_scheme "$theme_mode" "$agy_settings"; then
+  echo "  ✓ Antigravity CLI → $theme_mode"
+  reload+=("Antigravity CLI: restart agy sessions (colorScheme \"$theme_mode\")")
+  ((changed++))
+else
+  skipped+=("Antigravity CLI ($agy_theme_error)")
 fi
 
 # --- Powerlevel10k (zsh prompt) ---

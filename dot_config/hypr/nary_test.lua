@@ -1080,5 +1080,121 @@ do
     check("photographing an unknown workspace is a safe no-op", nary.hold_space("ws:absent"), false)
 end
 
+--------------------------------------------------------------------------------
+-- from_rects / arrange: tiling drawn from floating geometry
+--------------------------------------------------------------------------------
+
+local function R(id, x, y, w, h)
+    return { ids = type(id) == "table" and id or { id }, x = x, y = y, w = w, h = h }
+end
+
+local function shape(rects) return nary.canon(nary.from_rects(rects)) end
+
+-- Leaves in canonical order with their share of the root.
+local function share_of(tree, id)
+    local total = 0
+    for _, child in ipairs(tree.children) do total = total + (child.weight or 1) end
+    for _, child in ipairs(tree.children) do
+        if child.id == id then return (child.weight or 1) / total end
+    end
+end
+
+check("two windows side by side tile side by side, left stays left",
+    shape({ R("right", 1100, 0, 900, 800), R("left", 0, 0, 1000, 800) }), "h(left right)")
+check("two windows stacked tile stacked, top stays top",
+    shape({ R("bottom", 0, 700, 800, 600), R("top", 0, 0, 800, 600) }), "v(top bottom)")
+
+-- The reported case: three overlapping floats on workspace 1, the terminal
+-- furthest left. It must not end up on the right.
+check("overlapping floats keep their left-to-right order",
+    shape({
+        R("explorer", 1199, 1602, 1694, 1404),
+        R("ghostty", 334, 1553, 1181, 1214),
+        R("chrome", 1837, 1554, 1360, 1200),
+    }), "h(ghostty explorer chrome)")
+
+do
+    -- Only the arrangement comes from the floats: a narrow float beside a wide
+    -- one still gets an equal tile, however the boxes overlap.
+    local tree = nary.from_rects({ R("narrow", 0, 0, 1000, 1000), R("wide", 1000, 0, 3000, 1000) })
+    check("tiles share equally whatever the floating widths", share_of(tree, "narrow"), 0.5)
+    local reported = nary.from_rects({
+        R("explorer", 1199, 1602, 1694, 1404),
+        R("ghostty", 334, 1553, 1181, 1214),
+        R("chrome", 1837, 1554, 1360, 1200),
+    })
+    check("the overlapped middle window is not squeezed", share_of(reported, "explorer"), 1 / 3)
+end
+
+do
+    -- A 2x2 grid, given out of order: rows or columns are both faithful, but
+    -- every window must keep its quadrant.
+    local got = shape({
+        R("br", 1000, 1000, 900, 900), R("tl", 0, 0, 900, 900),
+        R("tr", 1000, 0, 900, 900), R("bl", 0, 1000, 900, 900),
+    })
+    check("a grid keeps every window in its quadrant",
+        got == "h(v(tl bl) v(tr br))" or got == "v(h(tl tr) h(bl br))", true)
+end
+
+check("a big left window beside a stacked pair becomes a column and a stack",
+    shape({ R("main", 0, 0, 1700, 1400), R("a", 1720, 0, 1700, 690), R("b", 1720, 710, 1700, 690) }),
+    "h(main v(a b))")
+check("three in a row stay one row, not a row inside a row",
+    shape({ R("c", 2000, 0, 900, 900), R("a", 0, 0, 900, 900), R("b", 1000, 0, 900, 900) }),
+    "h(a b c)")
+check("identical boxes still tile, in a stable order",
+    shape({ R("b", 0, 0, 500, 500), R("a", 0, 0, 500, 500) }), "h(a b)")
+
+do
+    local tree = nary.from_rects({ R({ "front", "back" }, 0, 0, 900, 900), R("other", 1000, 0, 900, 900) })
+    local leaf = tree.children[1]
+    check("a tab group is one tile keyed by its visible tab", leaf.id, "front")
+    check("and holds every tab", leaf.ids and #leaf.ids, 2)
+end
+
+check("a lone window still makes a container root", shape({ R("only", 5, 5, 10, 10) }), "h(only)")
+check("no rects gives no tree", nary.from_rects({}), nil)
+check("nil gives no tree", nary.from_rects(nil), nil)
+check("malformed boxes are skipped",
+    shape({ R("nan", 0 / 0, 0, 10, 10), R("flat", 0, 0, 0, 10), R("ok", 0, 0, 10, 10),
+        { x = 0, y = 0, w = 1, h = 1 } }), "h(ok)")
+
+do
+    -- Many windows: every one lands exactly once, and the cut never recurses
+    -- without shrinking the set.
+    local rects, seed = {}, 7
+    local function rand(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n end
+    for i = 1, 300 do rects[i] = R("w" .. i, rand(3000), rand(1400), 50 + rand(900), 50 + rand(700)) end
+    local tree = nary.from_rects(rects)
+    local seen, count = {}, 0
+    local function walk(node)
+        if node.kind == "leaf" then
+            if not seen[node.id] then count = count + 1 end
+            seen[node.id] = true
+        else
+            for _, child in ipairs(node.children) do walk(child) end
+        end
+    end
+    walk(tree)
+    check("300 overlapping windows all land exactly once", count, 300)
+end
+
+do
+    -- arrange stages the drawn tree for `restore`, which installs it once the
+    -- same windows are tiled, whatever order they tiled back in.
+    nary.state.trees[KEY] = C("h", L("chrome"), L("explorer"), L("ghostty"))
+    nary.settle(ctx_of({ "chrome", "explorer", "ghostty" }, "chrome"))
+    check("arrange accepts floating boxes", nary.arrange(KEY, {
+        R("ghostty", 334, 1553, 1181, 1214),
+        R("explorer", 1199, 1602, 1694, 1404),
+        R("chrome", 1837, 1554, 1360, 1200),
+    }), true)
+    nary.dispatch(ctx_of({ "chrome", "explorer", "ghostty" }, "chrome"), "restore")
+    check("restore installs the tiling drawn from the floating boxes",
+        nary.canon(nary.state.trees[KEY]), "h(ghostty explorer chrome)")
+    check("arrange with nothing usable stages nothing", nary.arrange(KEY, {}), false)
+end
+
 io.write(string.format("%d checks, %d failures\n", checks, failures))
 os.exit(failures == 0 and 0 or 1)

@@ -929,9 +929,76 @@ local function restorer(options)
         read_file = options.read_file,
         write_file = options.write_file,
         remove_file = options.remove_file,
+        untiled_adopt = options.untiled_adopt,
         log = function() end,
     })
     return handle, control
+end
+
+do
+    -- Untiled mode's ownership dies with the compositor. The snapshot records
+    -- which floating windows the mode floated, so a restore can hand them back.
+    local ws = { id = 1, name = "1" }
+    local owned = window({ class = "obsidian", workspace = 1, floating = true })
+    local dialog = window({ class = "pavucontrol", workspace = 1, floating = true })
+    local snapshot = session_model.build_snapshot({
+        windows = { owned, dialog },
+        workspaces = { ws },
+        untiled = function(candidate) return candidate == owned end,
+    })
+    local by_class = {}
+    for _, saved in ipairs(snapshot.windows) do by_class[saved.class] = saved end
+    equal("a mode-floated window is saved as untiled", by_class.obsidian.untiled, true)
+    equal("a window floating on its own is not", by_class.pavucontrol.untiled, nil)
+
+    local reread = load(session_model.serialize(snapshot))()
+    local plan = session_model.plan_restore(reread, {}, {})
+    local placed = {}
+    for _, placement in ipairs(plan.placements) do placed[placement.class] = placement end
+    equal("the untiled flag survives serialization into the restore plan",
+        placed.obsidian and placed.obsidian.untiled, true)
+    equal("and is absent where it was never set",
+        placed.pavucontrol and placed.pavucontrol.untiled, nil)
+
+    local plain = session_model.build_snapshot({ windows = { owned }, workspaces = { ws } })
+    equal("without an untiled predicate nothing is marked", plain.windows[1].untiled, nil)
+end
+
+do
+    local path = temp_path()
+    write(path, session_model.serialize({
+        version = session_model.VERSION,
+        workspaces = { { id = 1, name = "1" } },
+        windows = {
+            { class = "google-chrome", workspace = 1, title = "Vault", provider = "chrome",
+              floating = true, untiled = true, at = { 10, 20 }, size = { 300, 400 } },
+            { class = "google-chrome", workspace = 1, title = "Volume", provider = "chrome",
+              floating = true, at = { 50, 60 }, size = { 200, 100 } },
+        },
+        shells = {},
+    }))
+    local adopted = {}
+    local handle, control = restorer({
+        snapshot_path = path,
+        map_path = "/dev/null",
+        untiled_adopt = function(workspace_id, target)
+            adopted[#adopted + 1] = { workspace = workspace_id, window = target }
+            return true
+        end,
+    })
+    equal("the untiled snapshot claims the boot", handle.boot(), true)
+    local vault = { class = "google-chrome", title = "Vault", mapped = true }
+    control.open(vault)
+    control.open({ class = "google-chrome", title = "Volume", mapped = true })
+    control.advance(500)
+
+    equal("an untiled window is handed back to untiled mode", #adopted, 1)
+    equal("on the workspace it was saved on", adopted[1] and adopted[1].workspace, 1)
+    equal("the adopted window is the restored one", adopted[1] and adopted[1].window, vault)
+    equal("only the window floating on its own is floated directly",
+        #control.dispatches_of("float"), 1)
+    equal("both keep their saved size", #control.dispatches_of("resize"), 2)
+    os.remove(path)
 end
 
 do
@@ -1009,7 +1076,7 @@ do
     local moves = control.dispatches_of("move")
     equal("then the window is moved", #moves, 1)
     equal("to its saved workspace", moves[1].args.workspace, "2")
-    equal("without following it", moves[1].args.silent, true)
+    equal("without following it", moves[1].args.follow, false)
     control.emit("workspace.created", { id = 2 })
     renames = control.renames()
     equal("the workspace is renamed as soon as its first window creates it", #renames, 1)

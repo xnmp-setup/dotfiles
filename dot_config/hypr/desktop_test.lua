@@ -654,6 +654,165 @@ do
         "group_active,focus")
 end
 
+do
+    -- Untiled workspace: every window floats and they overlap.
+    local ws = { id = 1 }
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws)
+    local explorer = window("explorer", "tauri-explorer", ws)
+    terminal.floating, explorer.floating = true, true
+    local hl, control = fake_runtime({
+        active = terminal,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+
+    check("exact floating focus succeeds", window_actions.new(hl).focus_exact(explorer))
+    equal("exact floating focus moves keyboard focus", control.active(), explorer)
+    equal("exact floating focus brings the window to the front", control.top(), explorer)
+end
+
+do
+    local ws = { id = 1 }
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws)
+    local explorer = window("explorer", "tauri-explorer", ws)
+    local hl, control = fake_runtime({
+        active = terminal,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+
+    window_actions.new(hl).focus_exact(explorer)
+    equal("exact tiled focus leaves stacking order alone", #control.dispatches, 1)
+end
+
+do
+    -- The app switcher key is the reported path: F7 on an untiled workspace.
+    local ws = { id = 1 }
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws, 0)
+    local explorer = window("explorer", "tauri-explorer", ws, 1)
+    terminal.floating, explorer.floating = true, true
+    local hl, control = fake_runtime({
+        active = terminal,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+
+    app_switcher.new(hl, window_actions.new(hl)).toggle({
+        name = "tauri-explorer",
+        classes = { ["tauri-explorer"] = true },
+        launch = "tauri-explorer",
+    })()
+    equal("app key focuses its floating window", control.active(), explorer)
+    equal("app key shows its floating window in front", control.top(), explorer)
+end
+
+--------------------------------------------------------------------------------
+-- App keys hide a lone floating window and bring it back
+--------------------------------------------------------------------------------
+
+local explorer_app = {
+    name = "tauri-explorer",
+    classes = { ["tauri-explorer"] = true },
+    launch = "tauri-explorer",
+    cycle_windows = true,
+}
+
+do
+    local ws = { id = 1, name = "1" }
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws, 1)
+    local explorer = window("explorer", "tauri-explorer", ws, 0)
+    terminal.floating, explorer.floating = true, true
+    explorer.at = { x = 300, y = 400 }
+    local hl, control = fake_runtime({
+        active = explorer,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+    local toggle = app_switcher.new(hl, window_actions.new(hl)).toggle(explorer_app)
+
+    toggle()
+    equal("a focused lone floating window is hidden",
+        explorer.workspace.name, app_switcher.hidden_workspace(1))
+    equal("hiding launches nothing", #control.executions, 0)
+
+    -- Hyprland hands focus to what is left on the workspace.
+    hl.dispatch(hl.dsp.focus({ window = terminal }))
+    toggle()
+    equal("the hidden window returns to its workspace", explorer.workspace.id, 1)
+    equal("the returned window has focus", control.active(), explorer)
+    equal("the returned window is in front", control.top(), explorer)
+    equal("the returned window keeps its position", explorer.at.x, 300)
+    equal("bringing it back launches nothing", #control.executions, 0)
+end
+
+do
+    -- Tiled: the key keeps its old meaning (toggle the tab group, if any).
+    local ws = { id = 1, name = "1" }
+    local explorer = window("explorer", "tauri-explorer", ws, 0)
+    local hl = fake_runtime({ active = explorer, windows = { explorer }, workspace = ws })
+    app_switcher.new(hl, window_actions.new(hl)).toggle(explorer_app)()
+    equal("a tiled window is never hidden", explorer.workspace.id, 1)
+end
+
+do
+    -- Several windows of the app: the key still cycles through them.
+    local ws = { id = 1, name = "1" }
+    local first = window("first", "tauri-explorer", ws, 0)
+    local second = window("second", "tauri-explorer", ws, 1)
+    first.floating, second.floating = true, true
+    local hl, control = fake_runtime({ active = first, windows = { first, second }, workspace = ws })
+    app_switcher.new(hl, window_actions.new(hl)).toggle(explorer_app)()
+    equal("with two windows the key cycles", control.active(), second)
+    check("and hides neither", first.workspace.id == 1 and second.workspace.id == 1)
+end
+
+do
+    -- A floating tab group toggles tabs rather than vanishing with every tab.
+    local ws = { id = 1, name = "1" }
+    local explorer = window("explorer", "tauri-explorer", ws, 0)
+    local notes = window("notes", "obsidian", ws, 1)
+    explorer.floating, notes.floating = true, true
+    group(explorer, notes)
+    check("a window in a tab group is not hideable",
+        not app_switcher.can_hide(explorer, { explorer }))
+    local lone = window("lone", "tauri-explorer", ws, 0)
+    lone.floating = true
+    check("a lone floating window is hideable", app_switcher.can_hide(lone, { lone }))
+    check("nothing is hideable without a focused window", not app_switcher.can_hide(nil, {}))
+end
+
+do
+    -- F3 while the F9 drop-down (same class) has focus must not hide it.
+    local ws = { id = 2, name = "2" }
+    local tiled = window("tiled", "com.mitchellh.ghostty", ws, 1)
+    local drop = window("drop", "com.mitchellh.ghostty", { name = "special:ghostty-drop" }, 0)
+    drop.floating = true
+    local hl = fake_runtime({ active = drop, windows = { tiled, drop }, workspace = ws })
+    app_switcher.new(hl, window_actions.new(hl)).toggle({
+        name = "terminal",
+        classes = { ["com.mitchellh.ghostty"] = true },
+        launch = "ghostty",
+    })()
+    equal("a focused drop-down of the same class is never hidden",
+        drop.workspace.name, "special:ghostty-drop")
+end
+
+do
+    -- Hidden windows belong to the workspace they were hidden from.
+    local ws1, ws2 = { id = 1, name = "1" }, { id = 2, name = "2" }
+    local explorer = window("explorer", "tauri-explorer",
+        { name = app_switcher.hidden_workspace(2) }, 0)
+    local hl, control = fake_runtime({
+        windows = { explorer },
+        workspace = ws1,
+        workspaces = { ws1, ws2 },
+    })
+    app_switcher.new(hl, window_actions.new(hl)).toggle(explorer_app)()
+    equal("another workspace's hidden window stays hidden",
+        explorer.workspace.name, app_switcher.hidden_workspace(2))
+    equal("so the key launches the app here", #control.executions, 1)
+end
+
 --------------------------------------------------------------------------------
 -- Startup pairing
 --------------------------------------------------------------------------------
@@ -938,6 +1097,103 @@ end
 -- Workspace-scoped untiled mode
 --------------------------------------------------------------------------------
 
+-- A logout loses untiled ownership; session restore hands windows back.
+do
+    local ws = { id = 1 }
+    local editor = window("editor", "editor", ws, 0)
+    local terminal = window("terminal", "terminal", ws, 1)
+    local dialog = window("dialog", "dialog", ws, 2)
+    dialog.floating = true
+    local before = untiled_modes.new(fake_runtime({
+        active = editor, windows = { editor, terminal, dialog }, workspace = ws,
+    }))
+    before.toggle()
+    check("the controller reports windows it floated", before.owns(editor) and before.owns(terminal))
+    check("but not windows that floated on their own", not before.owns(dialog))
+
+    -- A fresh compositor: the restore has already re-floated the windows.
+    local restored = untiled_modes.new(fake_runtime({
+        active = editor, windows = { editor, terminal, dialog }, workspace = ws,
+    }))
+    check("adoption succeeds for a restored window",
+        restored.adopt(1, editor) and restored.adopt(1, terminal))
+    check("adoption makes the workspace untiled again", restored.is_active(ws))
+    check("adopted windows stay floating", editor.floating and terminal.floating)
+    restored.toggle()
+    check("Super+F1 tiles adopted windows after a restore",
+        not editor.floating and not terminal.floating)
+    check("and tiles a dialog floating with them", not dialog.floating)
+
+    local tiled = window("tiled", "editor", ws, 3)
+    local fresh = untiled_modes.new(fake_runtime({ windows = { tiled }, workspace = ws }))
+    check("adoption floats a window that came back tiled", fresh.adopt(1, tiled) and tiled.floating)
+    check("adoption refuses a special workspace", not fresh.adopt(-98, window("s", "s", ws, 4)))
+    check("adoption refuses a missing window", not fresh.adopt(1, nil))
+end
+
+-- Super+F1 trusts the screen: windows floating without any recorded
+-- ownership (a restart, or moved in already floating) still tile.
+do
+    local ws = { id = 1 }
+    local explorer = window("explorer", "tauri-explorer", ws, 0)
+    local browser = window("browser", "google-chrome", ws, 1)
+    local pinned = window("pinned", "mpv", ws, 2)
+    explorer.floating, browser.floating, pinned.floating = true, true, true
+    pinned.pinned = true
+    local hl, control = fake_runtime({
+        active = explorer, windows = { explorer, browser, pinned }, workspace = ws,
+    })
+    local untiled = untiled_modes.new(hl)
+
+    check("an all-floating workspace with no memory toggles", untiled.toggle())
+    check("Super+F1 tiles floating windows it never floated",
+        not explorer.floating and not browser.floating)
+    check("a pinned window is left floating", pinned.floating)
+    check("the workspace is not untiled afterwards", not untiled.is_active(ws))
+    equal("nary restores its tree after tiling",
+        control.dispatches[#control.dispatches].args, "restore")
+
+    untiled.toggle()
+    check("pressing again floats them back", explorer.floating and browser.floating)
+    check("and marks the workspace untiled", untiled.is_active(ws))
+
+    local empty_ws = { id = 4 }
+    local armed = untiled_modes.new(fake_runtime({ windows = {}, workspace = empty_ws }))
+    armed.toggle()
+    check("an empty workspace can be armed for new windows", armed.is_active(empty_ws))
+    armed.toggle()
+    check("and disarmed again", not armed.is_active(empty_ws))
+end
+
+-- Tiling is drawn from where the floats are: untiled mode hands the layout
+-- one box per tile before tiling and asks it to restore that drawing after.
+do
+    local ws = { id = 1 }
+    local ghostty = window("ghostty", "com.mitchellh.ghostty", ws, 0)
+    local front = window("front", "google-chrome", ws, 1)
+    local back = window("back", "obsidian", ws, 2)
+    ghostty.floating, front.floating, back.floating = true, true, true
+    ghostty.at, ghostty.size = { x = 334, y = 1553 }, { x = 1181, y = 1214 }
+    front.at, front.size = { x = 1837, y = 1554 }, { x = 1360, y = 1200 }
+    back.at, back.size = front.at, front.size
+    group(front, back)
+    local staged
+    local hl, control = fake_runtime({ active = ghostty, windows = { ghostty, front, back }, workspace = ws })
+    untiled_modes.new(hl, {
+        arrange_layout = function(id, rects) staged = { id = id, rects = rects } end,
+    }).toggle()
+
+    check("tiling stages a drawing of the floats", staged ~= nil)
+    equal("for the toggled workspace", staged and staged.id, 1)
+    equal("one box per tile: a tab group is one", staged and #staged.rects, 2)
+    local by_key = {}
+    for _, rect in ipairs(staged and staged.rects or {}) do by_key[rect.ids[1]] = rect end
+    equal("a box carries the window's floating position", by_key.ghostty and by_key.ghostty.x, 334)
+    equal("a group's box holds both tabs", by_key.front and #by_key.front.ids, 2)
+    equal("the drawing is restored after tiling",
+        control.dispatches[#control.dispatches].args, "restore")
+end
+
 -- A config reload builds a new controller over windows the old one floated.
 do
     local ws = { id = 1 }
@@ -957,7 +1213,7 @@ do
     check("and switching it off after a reload tiles what it floated", reloaded.toggle())
     check("a reload does not strand mode-floated windows",
         not editor.floating and not terminal.floating)
-    check("a reload does not tile windows that floated on their own", dialog.floating)
+    check("switching it off tiles every floating window on screen", not dialog.floating)
 
     local fresh = untiled_modes.new(fake_runtime({ windows = { window("x", "x", ws, 0) }, workspace = ws }))
     check("controllers without shared state start clean", not fresh.is_active(ws))
@@ -1007,7 +1263,7 @@ do
         not tiled.floating)
     check("disabling defers a parked window until it leaves the special workspace",
         second.floating)
-    check("disabling preserves pre-existing floating windows", dialog.floating)
+    check("disabling tiles every floating window on the workspace", not dialog.floating)
     equal("disabling asks nary to restore the saved tree",
         control.dispatches[#control.dispatches].args, "restore")
 

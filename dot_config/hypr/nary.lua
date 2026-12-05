@@ -1335,6 +1335,98 @@ local function cmd_restore(root, key)
     return true
 end
 
+-- A tree that draws floating windows as tiles where they already are: the
+-- recursive XY-cut from document layout analysis. Cut the set in two along
+-- whichever axis separates it most cleanly — a real gap if there is one, else
+-- the least overlap, measured against the windows' typical size on that axis
+-- — and recurse into both sides. A window on the left stays on the left.
+-- Only the arrangement is taken from the floats, never their sizes: where a
+-- cut falls between overlapping windows says little about how big either
+-- should be, so every tile gets an equal share. Best effort by construction:
+-- overlapping windows have no faithful tiling, only a least-bad one.
+--
+-- rects: { { ids = { <stable id>... }, x, y, w, h }... }. ids[1] keys the leaf;
+-- several ids are one tab group sharing a tile. Pure: no ctx, no Hyprland.
+local function cut_along(rects, ax)
+    local lo, len = (ax == "h") and "x" or "y", (ax == "h") and "w" or "h"
+    local sorted = {}
+    for i, rect in ipairs(rects) do sorted[i] = rect end
+    table.sort(sorted, function(a, b)
+        local ca, cb = a[lo] + a[len] / 2, b[lo] + b[len] / 2
+        if ca ~= cb then return ca < cb end
+        return tostring(a.ids[1]) < tostring(b.ids[1])
+    end)
+
+    local n, typical = #sorted, 0
+    for _, rect in ipairs(sorted) do typical = typical + rect[len] end
+    typical = math.max(typical / n, 1)
+
+    local prefix_end, suffix_start = {}, {}
+    for i = 1, n do
+        local stop = sorted[i][lo] + sorted[i][len]
+        prefix_end[i] = (i > 1) and math.max(prefix_end[i - 1], stop) or stop
+    end
+    for i = n, 1, -1 do
+        local start = sorted[i][lo]
+        suffix_start[i] = (i < n) and math.min(suffix_start[i + 1], start) or start
+    end
+
+    local best
+    for i = 1, n - 1 do
+        -- Positive: how far the two sides overlap. Negative: the gap between.
+        local score = (prefix_end[i] - suffix_start[i + 1]) / typical
+        if not best or score < best.score then best = { index = i, score = score } end
+    end
+    best.sorted = sorted
+    return best
+end
+
+local function xy_cut(rects)
+    if #rects == 1 then
+        local rect = rects[1]
+        local ids = {}
+        for i, id in ipairs(rect.ids) do ids[i] = tostring(id) end
+        return { kind = "leaf", id = ids[1], ids = ids }
+    end
+
+    -- Ties go to side by side: screens are wider than they are tall.
+    local h, v = cut_along(rects, "h"), cut_along(rects, "v")
+    local cut, orient = h, "h"
+    if v.score < h.score then cut, orient = v, "v" end
+
+    local before, after = {}, {}
+    for i, rect in ipairs(cut.sorted) do
+        if i <= cut.index then before[#before + 1] = rect else after[#after + 1] = rect end
+    end
+    local children = {}
+    for _, side in ipairs({ before, after }) do
+        local child = xy_cut(side)
+        -- Same axis twice is one row, not a row inside a row: splice it in.
+        if is_container(child) and child.orient == orient then
+            for _, grandchild in ipairs(child.children) do children[#children + 1] = grandchild end
+        else
+            children[#children + 1] = child
+        end
+    end
+    return { kind = "container", orient = orient, children = children }
+end
+
+local function from_rects(rects)
+    local usable = {}
+    for _, rect in ipairs(rects or {}) do
+        if rect.ids and rect.ids[1] ~= nil
+            and finite(rect.x) and finite(rect.y) and finite(rect.w) and finite(rect.h)
+            and rect.w > 0 and rect.h > 0
+        then
+            usable[#usable + 1] = rect
+        end
+    end
+    if #usable == 0 then return nil end
+    local tree = xy_cut(usable)
+    if is_leaf(tree) then tree = { kind = "container", orient = "h", children = { tree } } end
+    return tree
+end
+
 local function cmd_toggleorient(root, ctx)
     local id = active_id(ctx)
     if not id then return true end
@@ -1413,6 +1505,16 @@ local M = {
         local root = state.trees[key]
         if not root then return false end
         return cmd_hold(root, key)
+    end,
+    -- Stage a tiling drawn from floating geometry as the workspace's
+    -- photograph, for the `restore` that follows the windows tiling. Like any
+    -- photograph it is put back only if it names exactly the tiled windows.
+    from_rects  = from_rects,
+    arrange     = function(key, rects)
+        local tree = from_rects(rects)
+        if not tree then return false end
+        state.held[key] = tree
+        return true
     end,
     -- Ends every undo trail. Wired to nothing today; see its definition.
     end_move    = end_move,

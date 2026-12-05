@@ -298,6 +298,7 @@ function M.new(hl, options)
             workspaces = hl.get_workspaces() or {},
             shells = read_shells(),
             sightings = sightings,
+            untiled = options.untiled_owns,
         })
         -- A snapshot with no windows means the compositor handed back nothing,
         -- which is far more likely than a genuinely empty desktop. Overwriting
@@ -610,11 +611,12 @@ function M.new(hl, options)
     local function apply(window, placement)
         local target = workspace_selector(placement)
         if target and target ~= "" then
-            -- `silent` moves the window without following it, so a restore
-            -- never yanks the view around.
+            -- Hyprland's Lua window.move ignores `silent`; only `follow = false`
+            -- keeps a restore from yanking the view around or opening the
+            -- special workspace a drop-down or hidden app window is parked on.
             hl.dispatch(hl.dsp.window.move({
                 workspace = target,
-                silent = true,
+                follow = false,
                 window = window,
             }))
             -- Moving the first restored window creates its workspace. Name it in
@@ -625,7 +627,14 @@ function M.new(hl, options)
         end
 
         if placement.floating then
-            hl.dispatch(hl.dsp.window.float({ action = "on", window = window }))
+            -- Hand an untiled-mode window back to the mode, which floats it
+            -- and remembers it floated it; anything else just floats.
+            local adopted = placement.untiled and options.untiled_adopt
+                and (placement.workspace or 0) > 0
+                and options.untiled_adopt(placement.workspace, window)
+            if not adopted then
+                hl.dispatch(hl.dsp.window.float({ action = "on", window = window }))
+            end
             if placement.size then
                 hl.dispatch(hl.dsp.window.resize({
                     x = placement.size[1], y = placement.size[2], window = window,

@@ -44,6 +44,46 @@ function M.select(windows, classes, workspace_id)
     return target, running
 end
 
+-- A hidden app window waits on a special workspace named after the workspace it
+-- left, so the way back survives `hyprctl reload` and session restore: nothing
+-- has to be remembered in Lua. Special workspaces never show in the status bar.
+M.HIDDEN_PREFIX = "special:app-hidden-"
+
+function M.hidden_workspace(workspace_id)
+    return M.HIDDEN_PREFIX .. tostring(workspace_id)
+end
+
+-- Hiding is reserved for a lone floating window. A tiled one would leave a
+-- hole for the layout to fill, several windows of the app are cycled through
+-- instead, and a tab group keeps toggling back to its previous tab. The focused
+-- window must itself be that lone window: a drop-down shares its app's class
+-- (F9's terminal, F8's browser) but lives on a special workspace, and hiding
+-- it would strand it away from the scratchpad that owns it.
+function M.can_hide(active, local_windows)
+    if not (active and active.floating == true) then return false end
+    if #(local_windows or {}) ~= 1 then return false end
+    if not window_model.same(active, local_windows[1]) then return false end
+    local group = active.group
+    return not (group and (group.size or 0) > 1)
+end
+
+-- The app's windows hidden from `workspace_id`, most recently focused first.
+function M.hidden_windows(windows, classes, workspace_id)
+    local name = M.hidden_workspace(workspace_id)
+    local result = {}
+    for _, window in ipairs(windows or {}) do
+        if window.mapped and M.matches(classes, window.class)
+            and window.workspace and window.workspace.name == name
+        then
+            result[#result + 1] = window
+        end
+    end
+    table.sort(result, function(left, right)
+        return (left.focus_history_id or math.huge) < (right.focus_history_id or math.huge)
+    end)
+    return result
+end
+
 local function app_windows(windows, classes, workspace_id)
     local result = {}
     for _, window in ipairs(windows or {}) do
@@ -163,6 +203,18 @@ function M.new(hl, window_actions, options)
                 local windows = hl.get_windows() or {}
                 local local_windows = app_windows(windows, app.classes, workspace.id)
 
+                if M.can_hide(active, local_windows) then
+                    cycle = nil
+                    -- Hyprland's Lua window.move ignores `silent`; only
+                    -- `follow = false` keeps the view where it is.
+                    hl.dispatch(hl.dsp.window.move({
+                        workspace = M.hidden_workspace(workspace.id),
+                        follow = false,
+                        window = active,
+                    }))
+                    return
+                end
+
                 if app.cycle_windows and #local_windows > 1 then
                     local active_id = tostring(window_model.id(active))
                     local current_ids = ids_of(local_windows)
@@ -218,13 +270,23 @@ function M.new(hl, window_actions, options)
 
             cycle = nil
 
-            local target, running = M.select(
-                hl.get_windows(),
-                app.classes,
-                workspace.id
-            )
+            local windows = hl.get_windows() or {}
+            local target, running = M.select(windows, app.classes, workspace.id)
 
             if not target then
+                local hidden = M.hidden_windows(windows, app.classes, workspace.id)
+                if #hidden > 0 then
+                    for _, window in ipairs(hidden) do
+                        hl.dispatch(hl.dsp.window.move({
+                            workspace = tostring(workspace.id),
+                            follow = false,
+                            window = window,
+                        }))
+                    end
+                    window_actions.focus_exact(hidden[1])
+                    return
+                end
+
                 pending[app.name] = {
                     classes = app.classes,
                     workspace_id = workspace.id,

@@ -136,12 +136,15 @@ local function resume_args_for(pane)
   return session_id and { 'codex', 'resume', session_id } or { 'codex', 'resume' }
 end
 
--- Plain page keys scroll terminal history only when zsh itself or Codex owns
--- the pane. Other foreground programs retain their native PageUp/PageDown.
+-- Plain page keys scroll terminal history only when zsh itself, Codex or the
+-- Antigravity CLI (agy, whose inline transcript lives in scrollback as Codex's
+-- does) owns the pane. Other foreground programs retain their native
+-- PageUp/PageDown.
 local function page_keys_scroll_terminal(pane)
   local proc = pane:get_foreground_process_name() or ''
   local proc_name = (proc:match('[^/\\]+$') or ''):gsub('%.exe$', ''):lower()
   return proc_name == 'zsh'
+    or proc_name == 'agy'
     or agent_of_pane(proc, pane:get_user_vars()) == 'codex'
 end
 

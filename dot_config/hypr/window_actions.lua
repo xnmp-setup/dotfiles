@@ -21,6 +21,9 @@ function M.new(hl)
 
             select_group(plan.group)
             hl.dispatch(hl.dsp.focus({ window = plan.window }))
+            if plan.raise then
+                hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = plan.window }))
+            end
             return true
         end,
 

@@ -25,6 +25,8 @@ end
 
 --- @param options table|nil {
 ---   hold_layout = function(workspace_id),
+---   arrange_layout = function(workspace_id, rects): stage a tiling drawn from
+---     floating boxes, put in place by the layout("restore") after tiling,
 ---   state = table that outlives this controller,
 --- }
 --- `hyprctl reload` builds a new controller while the windows it floated stay
@@ -68,6 +70,30 @@ function M.new(hl, options)
         for _, workspace_geometries in pairs(geometries) do
             workspace_geometries[identity] = nil
         end
+    end
+
+    -- One box per tile: a tab group floats as one window, so its members share
+    -- a box and become one leaf holding all of them, visible tab first.
+    local function layout_rects(windows)
+        local rects, seen = {}, {}
+        for _, window in ipairs(windows) do
+            local group = window.group
+            local tile = (group and (group.size or 0) > 1 and group.current) or window
+            local box = copy_geometry(tile)
+            local key = tile.stable_id
+            if box and key ~= nil and not seen[tostring(key)] then
+                seen[tostring(key)] = true
+                local ids = { tostring(key) }
+                if tile ~= window or (group and (group.size or 0) > 1) then
+                    for _, member in ipairs(group.members or {}) do
+                        local member_id = member.stable_id and tostring(member.stable_id)
+                        if member_id and member_id ~= ids[1] then ids[#ids + 1] = member_id end
+                    end
+                end
+                rects[#rects + 1] = { ids = ids, x = box.x, y = box.y, w = box.w, h = box.h }
+            end
+        end
+        return rects
     end
 
     local function visible_workspace()
@@ -178,11 +204,41 @@ function M.new(hl, options)
         return true
     end
 
+    -- Super+F1 reads the workspace as it is on screen rather than trusting
+    -- remembered ownership, which a restart, a session restore or a window
+    -- that arrived already floating can leave out of step with what is shown.
+    -- Anything tiled: float the lot. Everything floating: tile the lot, dialogs
+    -- included. Pinned windows belong to every workspace and are left alone.
     local function toggle()
         local id = workspace_id(visible_workspace())
         if not id then return false end
-        if modes[id] then return disable(id, true) end
-        return enable(id)
+
+        local tiled, floating = 0, {}
+        for _, window in ipairs(hl.get_windows() or {}) do
+            if on_workspace(window, id) and window.mapped and not window.pinned then
+                if window.floating then
+                    floating[#floating + 1] = window
+                else
+                    tiled = tiled + 1
+                end
+            end
+        end
+
+        if tiled > 0 then return enable(id, modes[id]) end
+        if #floating == 0 then
+            -- Nothing to look at: arm or disarm the workspace for new windows.
+            if modes[id] then return disable(id, true) end
+            return enable(id)
+        end
+
+        -- Capture every box before tiling a grouped member updates its peers,
+        -- and draw the tiling from those boxes so nothing swaps sides.
+        for _, window in ipairs(floating) do remember(id, window_id(window), window) end
+        if options.arrange_layout then options.arrange_layout(id, layout_rects(floating)) end
+        disable(id, false)
+        for _, window in ipairs(floating) do tile(window) end
+        hl.dispatch(hl.dsp.layout("restore"))
+        return true
     end
 
     -- Suspend the opt-out while exposé lays out selectable panes. Ownership
@@ -207,6 +263,33 @@ function M.new(hl, options)
             if modes[id] ~= mode or not mode.suspended then return false end
             return enable(id, mode)
         end
+    end
+
+    -- Ownership lives in memory and dies with the compositor, while session
+    -- restore brings the windows back floating. The session asks `owns` when
+    -- saving and hands each such window back to `adopt` when restoring, so
+    -- Super+F1 can still tile what the mode floated before a logout.
+    local function owns(window)
+        local identity = window_id(window)
+        return identity ~= nil and owner_of(identity) ~= nil
+    end
+
+    local function adopt(id, window)
+        local identity = window_id(window)
+        if not (type(id) == "number" and id > 0 and identity and window and window.mapped) then
+            return false
+        end
+        local mode = modes[id]
+        if not mode then
+            mode = { owned = {}, suspended = false }
+            modes[id] = mode
+        end
+        mode.owned[identity] = true
+        pending_tile[identity] = nil
+        if not window.floating then
+            hl.dispatch(hl.dsp.window.float({ action = "on", window = window }))
+        end
+        return true
     end
 
     hl.on("window.open", function(window)
@@ -267,6 +350,8 @@ function M.new(hl, options)
     return {
         toggle = toggle,
         begin_selection = begin_selection,
+        owns = owns,
+        adopt = adopt,
         is_active = function(workspace)
             local id = type(workspace) == "number" and workspace
                 or workspace_id(workspace or visible_workspace())
