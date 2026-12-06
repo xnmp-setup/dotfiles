@@ -75,7 +75,7 @@ hl.config({
 })
 
 local mainMod = "ALT"
-require("window_drag").new(hl, mainMod)
+require("window_drag").new(hl, mainMod, { tab_modifier = "SHIFT" })
 
 -- Spawn windows to play with. Each gets a distinct title so you can tell which
 -- one you are moving.
