@@ -8,3 +8,6 @@ scripts
 scripts/**
 # Everything else in .local/bin lands on PATH; a test is not a command.
 .local/bin/*_test.sh
+# The dock's QML tests run from the source directory (qmltestrunner), not ~/.config.
+.config/quickshell/dock/tests
+.config/quickshell/dock/tests/**

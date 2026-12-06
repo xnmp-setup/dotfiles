@@ -412,6 +412,23 @@ hl.layer_rule({
     animation    = "slide right",
 })
 
+-- App dock (quickshell/dock, layer namespace "quickshell-dock"): frost what is
+-- behind the glass bar, its tooltip and its menu. The surface spans the screen
+-- width with transparent headroom above the bar; ignore_alpha keeps the blur
+-- to the painted parts. It must stay below the glass tint (0.2 dark, 0.32
+-- light, in quickshell/dock/Dock.qml) or the bar loses its blur, and above
+-- most of the faint drop shadow so that does not read as a blurred halo.
+-- no_anim because the dock animates its own slide in
+-- and out; a compositor fade on map would run on top of it. With no dock
+-- running the rule never matches.
+hl.layer_rule({
+    name         = "dock-frosted",
+    match        = { namespace = "^quickshell-dock$" },
+    blur         = true,
+    ignore_alpha = 0.12,
+    no_anim      = true,
+})
+
 -------------------
 ---- AUTOSTART ----
 -------------------
@@ -421,6 +438,8 @@ hl.on("hyprland.start", function()
     -- Named Quickshell config: its PanelWindow reserves 40 px while visible and
     -- releases that space when toggled off.
     hl.exec_cmd("qs -c statusbar")
+    -- App dock, toggled with Ctrl+Alt+D. Remembers whether it was shown.
+    hl.exec_cmd("qs -c dock -n")
     hl.exec_cmd("vicinae server")
     -- A shader runs before native output cloning, so both laptop mirror outputs
     -- receive the same 3500K night tint. Desktops retain solar-time wlsunset.
@@ -584,7 +603,10 @@ hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("hyprshot -m region --clipboa
 hl.bind(mainMod .. " + SHIFT + D", hl.dsp.exec_cmd("~/.local/bin/screen-record toggle"))
 hl.bind("CTRL + SHIFT + C",        hl.dsp.exec_cmd("~/Repos/obsidian-capture/hotkey/capture-linux.sh"))
 hl.bind("CTRL + ALT + U",          hl.dsp.exec_cmd("qs -c statusbar ipc call bar toggle"))
-hl.bind("CTRL + ALT + D",          hl.dsp.exec_cmd("qs -c statusbar ipc call bar toggle"))
+-- Show/hide the app dock. If the dock is not running (crashed, or the session
+-- predates it) the IPC call fails and the dock is started instead; -n refuses
+-- a second instance if the call failed for some other reason.
+hl.bind("CTRL + ALT + D",          hl.dsp.exec_cmd("qs -c dock ipc call dock toggle || qs -c dock -n -d"))
 hl.bind("ALT + F2",                hl.dsp.exec_cmd("qs -c statusbar ipc call bar renameCurrentWorkspace"))
 
 -- Move Focus
