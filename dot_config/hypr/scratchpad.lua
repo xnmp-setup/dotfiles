@@ -390,11 +390,15 @@ local function new(hl, window_actions)
     --- `anchor` is "top" or, by default, centred. A top anchor can set
     --- `respect_reserved` to sit below live panel reservations. `monitor` pins the pad
     --- to a named output; "primary" selects workspace 1's monitor and "builtin" the
-    --- laptop panel.
+    --- laptop panel. `dismiss_on_click_outside` hides the pad on a left click
+    --- anywhere outside it, including bare wallpaper, where no focus change
+    --- happens to dismiss it. Leave it off for apps whose popups (menus, autofill)
+    --- can extend past the window's edge: a click on one would dismiss the pad.
     --- @param name string   also the special workspace it is parked in
-    --- @param spec table    { class, cmd, w, h, max_w?, max_h?, anchor?, gap?, monitor?, respect_reserved?, isolate? }
+    --- @param spec table    { class, cmd, w, h, max_w?, max_h?, anchor?, gap?, monitor?, respect_reserved?, isolate?, dismiss_on_click_outside? }
     function M.define(name, spec)
         pads[name] = spec
+        if spec.dismiss_on_click_outside then M.watch_outside_clicks() end
     end
 
     --- Whether a window belongs to one of the declared scratchpads.
@@ -546,6 +550,40 @@ local function new(hl, window_actions)
             end
         end
     end)
+
+    -- A click on bare wallpaper or a gap moves no focus, so the window.active
+    -- autohide above never sees it. Watch the button itself instead. The bind is
+    -- non-consuming and transparent: the click still reaches whatever is under
+    -- the cursor, and other mouse:272 binds still run. Clicks with modifiers held
+    -- (window dragging) do not match it.
+    local function contains(w, pos)
+        local at, size = w.at, w.size
+        if type(at) ~= "table" or type(size) ~= "table" then return true end
+        return pos.x >= at.x and pos.x < at.x + size.x
+            and pos.y >= at.y and pos.y < at.y + size.y
+    end
+
+    local function dismiss_outside_click()
+        local pos = hl.get_cursor_pos()
+        if not pos then return end
+
+        for name in pairs(live) do
+            local pad = pads[name]
+            local w = pad and pad.dismiss_on_click_outside and window_for(name)
+            if w and is_shown(w) and not contains(w, pos) then
+                hide(name, w)
+            end
+        end
+    end
+
+    local watching_clicks = false
+    function M.watch_outside_clicks()
+        if watching_clicks then return end
+        watching_clicks = true
+        hl.bind("mouse:272", dismiss_outside_click, {
+            non_consuming = true, transparent = true,
+        })
+    end
 
     -- Closing a scratchpad releases the name, so the next press launches a new one.
     hl.on("window.close", function(w)

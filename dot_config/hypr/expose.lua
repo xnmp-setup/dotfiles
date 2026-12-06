@@ -59,6 +59,10 @@ function M.new(hl, options)
     local busy = false
     local select_button = options.select_button or "mouse:272"
     local expose_click
+    -- The handle of the click capture, removed on its own when the spread folds.
+    -- hl.unbind(key) would also drop every other unmodified bind on the button,
+    -- such as window_drag's release observer and the scratchpad click watcher.
+    local click_capture
 
     local function visible_workspaces()
         local ids = {}
@@ -180,7 +184,7 @@ function M.new(hl, options)
             timeout = 120,
             type = "oneshot",
         })
-        hl.bind(select_button, expose_click)
+        click_capture = hl.bind(select_button, expose_click)
         return true
     end
 
@@ -192,7 +196,8 @@ function M.new(hl, options)
         local view = exposed
         local groups = view.groups
         exposed, armed = nil, false
-        hl.unbind(select_button)
+        if click_capture then click_capture:remove() end
+        click_capture = nil
 
         busy = true
         -- Back to the pre-spread boxes first: folding tabs back relies on the

@@ -104,6 +104,7 @@ scratchpad.define("ghostty-drop", {
     cmd = "ghostty",
     w = 0.8, h = 0.7,
     anchor = "top",
+    dismiss_on_click_outside = true,
 })
 hl.bind("F9",                    function() scratchpad.toggle("ghostty-drop") end)
 hl.bind(mainMod .. " + S",       function() session.save() end)

@@ -156,7 +156,15 @@ local function fake_runtime(spec)
         timer = function(callback, options)
             timers[#timers + 1] = { callback = callback, timeout = options.timeout }
         end,
-        bind = function(key, callback) bindings[key] = callback end,
+        bind = function(key, callback)
+            bindings[key] = callback
+            -- Like HL.Keybind: removing it drops this bind, not others on the key.
+            return {
+                remove = function()
+                    if bindings[key] == callback then bindings[key] = nil end
+                end,
+            }
+        end,
         unbind = function(key) bindings[key] = nil end,
     }
 
@@ -2139,6 +2147,63 @@ do
         control.dispatches[#control.dispatches].args.into_or_create_group, nil)
     check("following a redirected child closes the drop-down",
         not control.special_shown())
+end
+
+-- A click on bare wallpaper moves no focus, so the focus-driven autohide never
+-- fires. A pad that opts in is dismissed by the click itself; a click inside it
+-- keeps it up.
+do
+    local ws = { id = 1, name = "1" }
+    local special = { name = "special:ghostty-drop" }
+    local chrome = window("chrome", "google-chrome", ws)
+    local pad = window("pad", "com.mitchellh.ghostty", special)
+    local spec = {
+        active = chrome,
+        special_workspace = special,
+        windows = { chrome, pad },
+        workspace = ws,
+    }
+    local hl, control = fake_runtime(spec)
+    local scratchpad = scratchpads.new(hl, window_actions.new(hl))
+    scratchpad.define("ghostty-drop", {
+        class = "com.mitchellh.ghostty",
+        cmd = "ghostty",
+        w = 1600,
+        h = 1000,
+        dismiss_on_click_outside = true,
+    })
+    local click = control.binding("mouse:272")
+    check("a click-dismissable pad watches the left button", click ~= nil)
+
+    scratchpad.toggle("ghostty-drop")
+    control.emit("window.active")
+    pad.at, pad.size = { x = 100, y = 50 }, { x = 1600, y = 1000 }
+
+    spec.cursor = nil
+    click()
+    check("a click with no cursor position changes nothing", control.special_shown())
+
+    spec.cursor = { x = 1699, y = 1049 }
+    click()
+    check("a click on the pad's last pixel keeps it up", control.special_shown())
+
+    spec.cursor = { x = 1700, y = 600 }
+    click()
+    check("a click just past the pad's edge dismisses it", not control.special_shown())
+    equal("a click-dismissal restores the prior window", control.active(), chrome)
+
+    spec.cursor = { x = 5, y = 5 }
+    click()
+    check("a click with the pad hidden does not summon it", not control.special_shown())
+end
+
+do
+    local ws = { id = 1, name = "1" }
+    local hl, control = fake_runtime({ windows = {}, workspace = ws })
+    local scratchpad = scratchpads.new(hl, window_actions.new(hl))
+    scratchpad.define("chrome-drop", { class = "google-chrome", cmd = "chrome", w = 1, h = 1 })
+    check("pads that do not opt in leave the left button alone",
+        control.binding("mouse:272") == nil)
 end
 
 -- A `hyprctl reload` drops the table of claimed windows, so the pad has to be
