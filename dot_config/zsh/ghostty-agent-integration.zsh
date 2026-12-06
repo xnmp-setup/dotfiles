@@ -218,7 +218,7 @@ __ghostty_run_agent() {
     agy)
       # agy leaves the title alone unless settings.json names a `title`
       # command, so the animator is its only OSC 2 writer.
-      title=Antigravity
+      title="Ag - ${PWD:t}"
       ;;
     pi)
       title="${PWD:t}"
