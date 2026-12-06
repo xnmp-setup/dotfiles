@@ -2,8 +2,14 @@
 {{- /*
   The Antigravity CLI (agy) owns this file: it saves /config choices and
   trusted workspaces here, and set-theme writes colorScheme (see
-  scripts/lib/agy-theme.sh). So only statusLine is managed and every other
-  key is kept. statusline.py appends Claude Code's quota pace line under
+  scripts/lib/agy-theme.sh). So only statusLine and agentMode are managed
+  and every other key is kept.
+  agentMode "auto" lets agy approve actions its safety check considers
+  safe and ask about the rest, in the CLI and in ACP clients (pi's
+  pi-antigravity-thin-client, T3 Code). Without it ACP sessions start in
+  default mode and ask before every edit and command. agy falls back to
+  default where Auto is unavailable. This overrides a mode picked in
+  agy's /config on the next apply; use /config or --mode per session. statusline.py appends Claude Code's quota pace line under
   agy's built-in status line. A file that is not valid JSON fails the apply
   instead of being replaced; agy also reports it at startup.
 */ -}}
@@ -15,4 +21,5 @@
       "type" "command"
       "command" "~/.gemini/antigravity-cli/statusline.py"
       "stack_with_default" true) $settings -}}
+{{- $settings = setValueAtPath "agentMode" "auto" $settings -}}
 {{- toPrettyJson "  " $settings -}}
