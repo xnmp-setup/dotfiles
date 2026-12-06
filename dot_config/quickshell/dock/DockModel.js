@@ -34,16 +34,42 @@ var DEFAULT_PIN_CANDIDATES = Object.freeze([
     "code"
 ]);
 
-// Icons drawn edge to edge as a circle look larger than the squircle tiles
-// most themes use, so they are shrunk to sit at the same optical size. Keyed
-// by the desktop entry's Icon= name (or the app id when there is none).
+// Icons drawn edge to edge look larger than the squircle tiles most themes
+// use, which keep a small margin, so they are shrunk to sit at the same
+// optical size. Keyed by the desktop entry's Icon= name (or the app id when
+// there is none).
 var ICON_SCALES = Object.freeze({
+    // The ICON_OVERRIDES squircle is cropped to its edges.
+    "com.mitchellh.ghostty": 0.85,
     "google-chrome": 0.86,
     "google-chrome-beta": 0.86,
     "google-chrome-unstable": 0.86,
     "chromium": 0.86,
     "chromium-browser": 0.86
 });
+
+// Icons the dock draws from its own icons/ folder instead of the theme:
+// Ghostty's Linux icon is a monitor on feet (its macOS squircle is used
+// instead), Obsidian's is a gem on a dark tile (the gem alone is used).
+// Keyed by desktop entry id, Icon= name or app id, whichever matches first.
+var ICON_OVERRIDES = Object.freeze({
+    "com.mitchellh.ghostty": "com.mitchellh.ghostty.png",
+    "obsidian": "obsidian.png",
+    "md.obsidian.Obsidian": "obsidian.png"
+});
+
+// The icons/ file to draw for the first of `names` that has an override, or
+// "" when none does.
+function iconOverride(names) {
+    if (!names || typeof names.length !== "number" || typeof names === "string")
+        return "";
+    for (var i = 0; i < names.length; i++) {
+        var name = names[i];
+        if (typeof name === "string" && Object.prototype.hasOwnProperty.call(ICON_OVERRIDES, name))
+            return ICON_OVERRIDES[name];
+    }
+    return "";
+}
 
 // How much of the icon box an icon fills: 1 unless listed above.
 function iconScale(iconName) {

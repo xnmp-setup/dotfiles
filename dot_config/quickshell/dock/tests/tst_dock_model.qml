@@ -196,6 +196,22 @@ TestCase {
         compare(DockModel.iconScale("__proto__"), 1);
     }
 
+    function test_icon_override_picks_first_listed_name(): void {
+        compare(DockModel.iconOverride(["com.mitchellh.ghostty"]), "com.mitchellh.ghostty.png");
+        // Obsidian's entry may carry an absolute Icon= path; its id still matches.
+        compare(DockModel.iconOverride(["obsidian", "/opt/obsidian/resources/icon.png", "md.obsidian.Obsidian"]), "obsidian.png");
+        compare(DockModel.iconOverride(["", "", "md.obsidian.Obsidian"]), "obsidian.png");
+        compare(DockModel.iconOverride(["google-chrome", "google-chrome"]), "");
+    }
+
+    function test_icon_override_rejects_malformed_input(): void {
+        compare(DockModel.iconOverride(null), "");
+        compare(DockModel.iconOverride(undefined), "");
+        compare(DockModel.iconOverride([]), "");
+        compare(DockModel.iconOverride("obsidian"), "");
+        compare(DockModel.iconOverride([null, 42, {}, "toString", "__proto__"]), "");
+    }
+
     function test_palette_reads_generated_theme_file(): void {
         const text = 'return {\n    mode = "light",\n    accent = "5DE5D5",\n    text = "e2e8f0",\n}';
         const palette = DockModel.parsePalette(text);

@@ -58,6 +58,9 @@ Scope {
     }
 
     function iconFor(entry: var, appId: string): string {
+        const override = DockModel.iconOverride([entry ? entry.id : "", entry ? entry.icon : "", appId]);
+        if (override)
+            return Qt.resolvedUrl("icons/" + override);
         const candidates = [entry ? entry.icon : "", appId, appId.toLowerCase()];
         for (const name of candidates) {
             if (!name)
