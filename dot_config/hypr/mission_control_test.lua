@@ -97,6 +97,46 @@ for i = 1, 60 do many[i] = box((i * 37) % 2000, (i * 53) % 900, 900, 600) end
 out = mission.arrange(many, AREA)
 check("sixty windows all land inside the area", #out == 60 and all_inside(out, AREA))
 
+-- Using the screen: an ultrawide holding four big, overlapping floats (the
+-- recorded case). Uniform fit alone left the left third empty at ~40%.
+local function coverage(boxes, area)
+    local sum = 0
+    for _, b in ipairs(boxes) do sum = sum + b.w * b.h end
+    return sum / (area.w * area.h)
+end
+local function scales(outs, ins)
+    local low, high = math.huge, 0
+    for i, o in ipairs(outs) do
+        low, high = math.min(low, o.w / ins[i].w), math.max(high, o.w / ins[i].w)
+    end
+    return low, high
+end
+local WIDE = box(10, 10, 3420, 1353)
+local crowd = { box(2287, 119, 1351, 1078), box(1467, 193, 1696, 1068), box(1727, 17, 1696, 1339), box(415, 11, 1180, 1283) }
+out = mission.arrange(crowd, WIDE)
+check("a crowded ultrawide spread covers most of the screen", coverage(out, WIDE) > 0.6)
+check("and nothing overlaps or leaves the screen", none_overlap(out) and all_inside(out, WIDE))
+check("and the windows' left-to-right order survives",
+    cx(out[4]) < cx(out[2]) and cx(out[2]) < cx(out[3]) and cx(out[3]) < cx(out[1]))
+local low, high = scales(out, crowd)
+check("growing into gaps keeps sizes comparable", high <= low * mission.MAX_GROWTH + 0.01)
+check("and never past the cap", high <= mission.MAX_SCALE + 0.01)
+local aspect_kept = true
+for i, o in ipairs(out) do
+    aspect_kept = aspect_kept and math.abs(o.w / o.h - crowd[i].w / crowd[i].h) < 0.01
+end
+check("every window keeps its aspect ratio", aspect_kept)
+
+-- Floats opened at the same spot (untiled mode's top-centre) form a grid
+-- shaped for the screen, not a single column.
+local stack = {}
+for i = 1, 4 do stack[i] = box(10, 10, 3420, 1353) end
+out = mission.arrange(stack, WIDE)
+check("four piled maximised windows fill the screen as a grid", coverage(out, WIDE) > 0.9)
+check("the grid has two rows and two columns",
+    math.abs(out[1].y - out[2].y) <= 1 and out[3].y > out[1].y + out[1].h
+    and math.abs(out[1].x - out[3].x) <= 1 and out[2].x > out[1].x + out[1].w)
+
 --------------------------------------------------------------------------------
 -- Adapter
 --------------------------------------------------------------------------------
