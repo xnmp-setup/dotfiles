@@ -140,6 +140,17 @@ if [ -f "${HOME}/.claude/scripts/quota_pace.py" ]; then
     || QUOTA_SEG=""
 fi
 
+# DeepSeek's API has no subscription windows to pace: the session bills a
+# prepaid balance, so show what is left and what today has cost instead.
+case "${ANTHROPIC_BASE_URL:-}" in
+  *deepseek*)
+    if [ -f "${HOME}/.claude/scripts/deepseek_usage.py" ]; then
+      QUOTA_SEG=$(python3 "${HOME}/.claude/scripts/deepseek_usage.py" --theme "$STATUSLINE_THEME" 2>/dev/null) \
+        || QUOTA_SEG=""
+    fi
+    ;;
+esac
+
 # The context-bar color is computed continuously (green->yellow->red) inside
 # rebuild_context_bar from the fill proportion, so no threshold bucketing here.
 echo "$OUTPUT" \

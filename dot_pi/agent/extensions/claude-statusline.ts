@@ -21,6 +21,10 @@
 //                 port in agy's newest acp-worker logs (as
 //                 antigravity-quota-serve does for T3 Code)
 //
+// DeepSeek's API has no subscription windows to pace: it bills a prepaid
+// balance, so its segment comes from ~/.claude/scripts/deepseek_usage.py
+// instead (balance left and spend since local midnight).
+//
 // Codex and Antigravity readings are kept in $XDG_CACHE_HOME/pi-statusline so a
 // new session shows them before its first response or after agy has exited.
 // quota_pace.py keeps one state per provider name, shared with the Claude
@@ -38,6 +42,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const HOME = homedir();
 const QUOTA_PACE = join(HOME, ".claude", "scripts", "quota_pace.py");
+const DEEPSEEK_USAGE = join(HOME, ".claude", "scripts", "deepseek_usage.py");
 const QUOTA_REFRESH_MS = 30_000;
 const QUOTA_TIMEOUT_MS = 3_000;
 const CACHE_DIR = join(process.env.XDG_CACHE_HOME?.trim() || join(HOME, ".cache"), "pi-statusline");
@@ -298,17 +303,27 @@ async function fetchAgyLimits(): Promise<Partial<Record<AgyFamily, Limits>> | un
 }
 
 function quotaPace(input: object, provider: string, theme: Theme): Promise<string> {
+	return runSegment("python3", [QUOTA_PACE, "--provider", provider, "--theme", theme], JSON.stringify(input));
+}
+
+/** DeepSeek's balance segment: what is left and what today has cost. */
+function deepseekUsage(theme: Theme): Promise<string> {
+	return runSegment("python3", [DEEPSEEK_USAGE, "--theme", theme]);
+}
+
+/** What a helper script prints, or "" when it fails or has nothing to say. */
+function runSegment(command: string, args: string[], input?: string): Promise<string> {
 	return new Promise((resolve) => {
 		try {
 			const child = execFile(
-				"python3",
-				[QUOTA_PACE, "--provider", provider, "--theme", theme],
+				command,
+				args,
 				{ timeout: QUOTA_TIMEOUT_MS },
 				(error, stdout) => resolve(error ? "" : stdout.trim()),
 			);
 			child.on("error", () => resolve(""));
 			child.stdin?.on("error", () => {});
-			child.stdin?.end(JSON.stringify(input));
+			child.stdin?.end(input ?? "");
 		} catch {
 			resolve("");
 		}
@@ -361,6 +376,8 @@ export default function (pi: ExtensionAPI) {
 				const input: Record<string, unknown> = { rate_limits: limits };
 				if (provider !== "claude") input.session_id = ctx.sessionManager.getSessionId();
 				next = await quotaPace(input, provider, desktopTheme());
+			} else if (ctx.model?.provider === "deepseek") {
+				next = await deepseekUsage(desktopTheme());
 			}
 			if (next !== quota) {
 				quota = next;
