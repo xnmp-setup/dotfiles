@@ -1,0 +1,43 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  Pi owns this file: it writes lastChangelogVersion,
+  extensionChangelogVersions and `pi install`/`pi config` choices here. So
+  only the managed packages below are ensured, and every other key and
+  package entry is kept. A package listed here is added when missing
+  (matched by its source, in string or object form). Removing it here does
+  not uninstall it from machines that already have it; use `pi remove`.
+  Pi installs missing packages itself at startup, so machines without pi
+  only get an inert file. A file that is not valid JSON fails the apply
+  instead of being replaced.
+
+  - pi-antigravity-thin-client: Antigravity (`agy acp`) as a thin client in
+    Pi. Needs the agy CLI on PATH and signed in; without it the extension
+    only reports that agy is missing.
+  - pi-compact-tools: compact tool rows (/compact-tools). Display only.
+*/ -}}
+{{- $managed := list
+      "npm:pi-antigravity-thin-client"
+      "npm:pi-compact-tools" -}}
+{{- $settings := dict -}}
+{{- if .chezmoi.stdin | trim -}}
+{{-   $settings = fromJson .chezmoi.stdin -}}
+{{- end -}}
+{{- $packages := list -}}
+{{- if hasKey $settings "packages" -}}
+{{-   $packages = get $settings "packages" -}}
+{{- end -}}
+{{- $have := list -}}
+{{- range $packages -}}
+{{-   if kindIs "string" . -}}
+{{-     $have = append $have . -}}
+{{-   else if kindIs "map" . -}}
+{{-     $have = append $have (get . "source") -}}
+{{-   end -}}
+{{- end -}}
+{{- range $managed -}}
+{{-   if not (has . $have) -}}
+{{-     $packages = append $packages . -}}
+{{-   end -}}
+{{- end -}}
+{{- $settings = set $settings "packages" $packages -}}
+{{- toPrettyJson "  " $settings -}}
