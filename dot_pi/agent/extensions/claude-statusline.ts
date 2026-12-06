@@ -1,6 +1,6 @@
 // Pi footer in the style of the Claude Code status line (~/.claude/statusline.sh):
 //
-//    chezmoi  ⎇ main • opus-5-5 · medium [   20% of 1.0M   ]  80/120 today · …
+//    chezmoi  ⎇ main • opus-5-5 · medium [ 20% of 1.0M  ]  80/120 today · …
 //
 // cwd, git branch, the model without provider or "claude-" prefix plus the
 // thinking level, a context bar that turns red as it nears auto-compaction,
@@ -9,14 +9,28 @@
 // (ctx.ui.setStatus) keep their own line below.
 //
 // The quota segment is rendered by ~/.claude/scripts/quota_pace.py (chezmoi)
-// from a usage cache this repo does not write: the Quickshell status bar's
-// ai-usage-stream (also fed by the Claude status line) keeps the Claude quota
-// in statusbar-ai-usage/claude.json. Only Anthropic models have a source so
-// far. Without python3, quota_pace.py or a fresh cache the segment is simply
-// left out, so the footer works the same on every platform.
+// from the 5-hour and weekly windows of the model's provider:
+//
+//   anthropic     the Quickshell status bar's usage cache
+//                 (statusbar-ai-usage/claude.json, written by ai-usage-stream,
+//                 which the Claude status line also feeds; not in this repo)
+//   openai-codex  the codex.rate_limits event that comes with every Codex
+//                 response
+//   antigravity   RetrieveUserQuotaSummary on the language server of the
+//                 `agy acp` that pi-antigravity-thin-client runs, found via the
+//                 port in agy's newest acp-worker logs (as
+//                 antigravity-quota-serve does for T3 Code)
+//
+// Codex and Antigravity readings are kept in $XDG_CACHE_HOME/pi-statusline so a
+// new session shows them before its first response or after agy has exited.
+// quota_pace.py keeps one state per provider name, shared with the Claude
+// ("claude") and agy ("antigravity-gemini"/"antigravity-3p") status lines and,
+// for "claude" and "codex", the desktop bar's history. Without python3,
+// quota_pace.py or a live reading the segment is left out, so the footer works
+// the same on every platform.
 
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -26,12 +40,21 @@ const HOME = homedir();
 const QUOTA_PACE = join(HOME, ".claude", "scripts", "quota_pace.py");
 const QUOTA_REFRESH_MS = 30_000;
 const QUOTA_TIMEOUT_MS = 3_000;
+const CACHE_DIR = join(process.env.XDG_CACHE_HOME?.trim() || join(HOME, ".cache"), "pi-statusline");
+const AGY_LOG_DIR = join(HOME, ".gemini", "antigravity-cli", "log");
+const AGY_QUOTA_RPC = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
+const AGY_MAX_LOGS = 3;
+const AGY_TIMEOUT_MS = 2_000;
+const FIVE_HOURS_MIN = 300;
+const WEEK_MIN = 10_080;
 // Pi compacts once fewer than compaction.reserveTokens are free (settings.md).
 const DEFAULT_RESERVE_TOKENS = 16_384;
-const BAR_WIDTH = 20;
+const BAR_WIDTH = 16;
 
 type Theme = "light" | "dark";
 type Rgb = [number, number, number];
+type QuotaWindow = { used_percentage: number; resets_at: number };
+type Limits = { seven_day?: QuotaWindow; five_hour?: QuotaWindow };
 
 // Same palette as ~/.claude/statusline.sh. Backgrounds are SGR specs after "48;".
 const PALETTES = {
@@ -112,6 +135,12 @@ function modelLabel(id: string): string {
 	return id.replace(/^claude-/i, "");
 }
 
+function centre(text: string, width: number): string {
+	if (text.length >= width) return text.slice(0, width);
+	const left = Math.floor((width - text.length) / 2);
+	return " ".repeat(left) + text + " ".repeat(width - text.length - left);
+}
+
 function contextBar(ctx: ExtensionContext, theme: Theme): string {
 	const usage = ctx.getContextUsage();
 	const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
@@ -134,13 +163,36 @@ function contextBar(ctx: ExtensionContext, theme: Theme): string {
 	return `${out}\x1b[0m`;
 }
 
-function centre(text: string, width: number): string {
-	if (text.length >= width) return text.slice(0, width);
-	const left = Math.floor((width - text.length) / 2);
-	return " ".repeat(left) + text + " ".repeat(width - text.length - left);
+// --- quota sources -----------------------------------------------------------
+
+function quotaWindow(percent: unknown, resetsAt: unknown): QuotaWindow | undefined {
+	if (typeof percent !== "number" || !Number.isFinite(percent)) return undefined;
+	if (typeof resetsAt !== "number" || !Number.isFinite(resetsAt)) return undefined;
+	return { used_percentage: Math.min(100, Math.max(0, percent)), resets_at: Math.floor(resetsAt) };
 }
 
-// --- quota pace ----------------------------------------------------------
+/** The limits whose windows are still open, or undefined without a weekly one. */
+function openLimits(limits: Limits | undefined): Limits | undefined {
+	const now = Date.now() / 1000;
+	const open = (w?: QuotaWindow) => (w && w.resets_at > now ? w : undefined);
+	const seven_day = open(limits?.seven_day);
+	if (!seven_day) return undefined;
+	const five_hour = open(limits?.five_hour);
+	return five_hour ? { seven_day, five_hour } : { seven_day };
+}
+
+function saveLimits(name: string, limits: Limits): void {
+	try {
+		mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
+		writeFileSync(join(CACHE_DIR, `${name}.json`), JSON.stringify({ savedAt: Date.now() / 1000, limits }));
+	} catch {
+		// a reading that cannot be cached is still shown this session
+	}
+}
+
+function loadLimits(name: string): Limits | undefined {
+	return openLimits(readJson(join(CACHE_DIR, `${name}.json`))?.limits);
+}
 
 function claudeCachePath(): string {
 	const runtime = process.env.XDG_RUNTIME_DIR?.trim();
@@ -149,27 +201,98 @@ function claudeCachePath(): string {
 	return join(cache, "statusbar-ai-usage", "claude.json");
 }
 
-function quotaWindow(percent: unknown, resetsAt: unknown, now: number) {
-	if (typeof percent !== "number" || !Number.isFinite(percent)) return undefined;
-	if (typeof resetsAt !== "number" || resetsAt <= now) return undefined; // expired
-	return { used_percentage: percent, resets_at: resetsAt };
-}
-
-/** quota_pace.py payload for a Claude model, from the status-bar usage cache. */
-function claudePaceInput(modelId: string): object | undefined {
+/** Claude windows from the status-bar usage cache; Fable has its own weekly limit. */
+function claudeLimits(modelId: string): Limits | undefined {
 	const usage = readJson(claudeCachePath())?.usage;
 	if (!usage) return undefined;
-	const now = Date.now() / 1000;
-	const fable = family(modelId) === "fable";
-	const week = fable
-		? quotaWindow(usage.fablePercent, usage.fableResetsAt, now)
-		: quotaWindow(usage.percent, usage.resetsAt, now);
-	if (!week) return undefined;
-	const limits: Record<string, object> = { seven_day: week };
-	const five = quotaWindow(usage.secondaryPercent, usage.secondaryResetsAt, now);
-	if (five) limits.five_hour = five;
-	// No session_id: this reading is the cache's, not one this session observed.
-	return { rate_limits: limits };
+	const seven_day = family(modelId) === "fable"
+		? quotaWindow(usage.fablePercent, usage.fableResetsAt)
+		: quotaWindow(usage.percent, usage.resetsAt);
+	return openLimits({ seven_day, five_hour: quotaWindow(usage.secondaryPercent, usage.secondaryResetsAt) });
+}
+
+/** Windows from a codex.rate_limits stream event, matched by their length. */
+function codexLimits(data: any): Limits | undefined {
+	const limits: Limits = {};
+	for (const w of [data?.rate_limits?.primary, data?.rate_limits?.secondary]) {
+		const window = quotaWindow(w?.used_percent, w?.reset_at);
+		if (!window) continue;
+		if (w.window_minutes === WEEK_MIN) limits.seven_day = window;
+		else if (w.window_minutes === FIVE_HOURS_MIN) limits.five_hour = window;
+	}
+	return openLimits(limits);
+}
+
+type AgyFamily = "gemini" | "3p";
+
+/** Antigravity bills Gemini models and third-party ones (Claude, GPT) separately. */
+function agyFamily(modelId: string): AgyFamily {
+	return /gemini/i.test(modelId) ? "gemini" : "3p";
+}
+
+function agyWindow(bucket: any): QuotaWindow | undefined {
+	const fraction = bucket?.remainingFraction;
+	const reset = Date.parse(bucket?.resetTime ?? "");
+	// An unused window has no reset time: there is no open window to pace.
+	if (typeof fraction !== "number" || Number.isNaN(reset)) return undefined;
+	return quotaWindow((1 - fraction) * 100, reset / 1000);
+}
+
+/** HTTP ports of the newest agy language servers, newest first. */
+function agyPorts(): number[] {
+	let logs: string[];
+	try {
+		logs = readdirSync(AGY_LOG_DIR)
+			.filter((f) => /^acp-worker-.*\.log$/.test(f))
+			.map((f) => join(AGY_LOG_DIR, f))
+			.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
+			.slice(0, AGY_MAX_LOGS);
+	} catch {
+		return [];
+	}
+	const ports: number[] = [];
+	for (const log of logs) {
+		try {
+			const found = [...readFileSync(log, "utf8").matchAll(/listening on random port at (\d+) for HTTP\s*$/gm)];
+			const port = Number(found.at(-1)?.[1]);
+			if (port > 0 && port < 65536 && !ports.includes(port)) ports.push(port);
+		} catch {
+			// rotated away
+		}
+	}
+	return ports;
+}
+
+/** Both families' windows from a running agy, or undefined when none answers. */
+async function fetchAgyLimits(): Promise<Partial<Record<AgyFamily, Limits>> | undefined> {
+	for (const port of agyPorts()) {
+		try {
+			const reply = await fetch(`http://127.0.0.1:${port}${AGY_QUOTA_RPC}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: "{}",
+				signal: AbortSignal.timeout(AGY_TIMEOUT_MS),
+			});
+			const groups = (await reply.json())?.response?.groups;
+			if (!Array.isArray(groups)) continue;
+			const out: Partial<Record<AgyFamily, Limits>> = {};
+			for (const group of groups) {
+				for (const bucket of Array.isArray(group?.buckets) ? group.buckets : []) {
+					const id = String(bucket?.bucketId ?? "");
+					const fam: AgyFamily | undefined = id.startsWith("gemini-") ? "gemini" : id.startsWith("3p-") ? "3p" : undefined;
+					const window = agyWindow(bucket);
+					if (!fam || !window) continue;
+					const limits = (out[fam] ??= {});
+					if (bucket.window === "weekly") limits.seven_day = window;
+					else if (bucket.window === "5h") limits.five_hour = window;
+				}
+			}
+			return out;
+		} catch {
+			// not a live agy (port reused or server gone): try the next
+		}
+	}
+	return undefined;
 }
 
 function quotaPace(input: object, provider: string, theme: Theme): Promise<string> {
@@ -198,20 +321,51 @@ export default function (pi: ExtensionAPI) {
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let refreshing = false;
 
+	/** quota_pace provider name and windows for the current model, if any. */
+	async function currentLimits(ctx: ExtensionContext): Promise<[string, Limits] | undefined> {
+		const model = ctx.model;
+		if (!model) return undefined;
+		if (model.provider === "anthropic") {
+			const limits = claudeLimits(model.id);
+			return limits && ["claude", limits];
+		}
+		if (model.provider === "openai-codex") {
+			const limits = loadLimits("codex");
+			return limits && ["codex", limits];
+		}
+		if (model.provider === "antigravity") {
+			const live = await fetchAgyLimits();
+			for (const [fam, limits] of Object.entries(live ?? {})) {
+				if (openLimits(limits)) saveLimits(`antigravity-${fam}`, limits);
+			}
+			const name = `antigravity-${agyFamily(model.id)}`;
+			const limits = loadLimits(name);
+			return limits && [name, limits];
+		}
+		return undefined;
+	}
+
 	async function refreshQuota(ctx: ExtensionContext) {
 		if (refreshing) return;
 		refreshing = true;
 		try {
 			// A ctx from a replaced session throws; the next session_start re-arms.
-			const model = ctx.model;
-			const input = model?.provider === "anthropic" ? claudePaceInput(model.id) : undefined;
-			const next = input ? await quotaPace(input, "claude", desktopTheme()) : "";
+			const found = await currentLimits(ctx);
+			let next = "";
+			if (found) {
+				const [provider, limits] = found;
+				// Codex and agy readings arrive with this session's responses, so they
+				// count as its observations (quota_pace's per-session updates).
+				const input: Record<string, unknown> = { rate_limits: limits };
+				if (provider !== "claude") input.session_id = ctx.sessionManager.getSessionId();
+				next = await quotaPace(input, provider, desktopTheme());
+			}
 			if (next !== quota) {
 				quota = next;
 				requestRender?.();
 			}
 		} catch {
-			// stale ctx or unreadable cache: keep the last segment
+			// stale ctx or unreadable source: keep the last segment
 		} finally {
 			refreshing = false;
 		}
@@ -222,6 +376,35 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.setFooter((tui, _theme, footerData) => {
 			requestRender = () => tui.requestRender();
 			const unsubscribe = footerData.onBranchChange(() => tui.requestRender());
+
+			function renderFooter(width: number): string[] {
+				const theme = desktopTheme();
+				const palette = PALETTES[theme];
+				const parts: string[] = [];
+				const [cwdBg, cwdFg] = palette.cwd;
+				parts.push(`\x1b[48;${cwdBg}m\x1b[38;5;${cwdFg}m ${basename(ctx.cwd) || ctx.cwd} \x1b[0m`);
+				const branch = footerData.getGitBranch();
+				if (branch) parts.push(` \x1b[38;5;${palette.branch}m⎇ ${branch}\x1b[0m`);
+				const model = ctx.model;
+				if (model) {
+					const color = palette.models[family(model.id)];
+					let label = modelLabel(model.id);
+					if (model.reasoning) label += ` · ${pi.getThinkingLevel()}`;
+					parts.push(` • \x1b[38;5;${color}m${label}\x1b[0m`);
+				}
+				const bar = contextBar(ctx, theme);
+				if (bar) parts.push(` ${bar}`);
+				if (quota) parts.push(`  ${quota}`);
+				const lines = [truncateToWidth(parts.join(""), width, "…")];
+				const statuses = [...footerData.getExtensionStatuses().entries()]
+					.sort(([a], [b]) => a.localeCompare(b))
+					.map(([, text]) => text.replace(/[\r\n\t]+/g, " ").trim())
+					.filter(Boolean)
+					.join(" ");
+				if (statuses && visibleWidth(statuses) > 0) lines.push(truncateToWidth(statuses, width, "…"));
+				return lines;
+			}
+
 			return {
 				dispose() {
 					unsubscribe();
@@ -236,34 +419,6 @@ export default function (pi: ExtensionAPI) {
 					}
 				},
 			};
-
-			function renderFooter(width: number): string[] {
-					const theme = desktopTheme();
-					const palette = PALETTES[theme];
-					const parts: string[] = [];
-					const [cwdBg, cwdFg] = palette.cwd;
-					parts.push(`\x1b[48;${cwdBg}m\x1b[38;5;${cwdFg}m ${basename(ctx.cwd) || ctx.cwd} \x1b[0m`);
-					const branch = footerData.getGitBranch();
-					if (branch) parts.push(` \x1b[38;5;${palette.branch}m⎇ ${branch}\x1b[0m`);
-					const model = ctx.model;
-					if (model) {
-						const color = palette.models[family(model.id)];
-						let label = modelLabel(model.id);
-						if (model.reasoning) label += ` · ${pi.getThinkingLevel()}`;
-						parts.push(` • \x1b[38;5;${color}m${label}\x1b[0m`);
-					}
-					const bar = contextBar(ctx, theme);
-					if (bar) parts.push(` ${bar}`);
-					if (quota) parts.push(`  ${quota}`);
-					const lines = [truncateToWidth(parts.join(""), width, "…")];
-					const statuses = [...footerData.getExtensionStatuses().entries()]
-						.sort(([a], [b]) => a.localeCompare(b))
-						.map(([, text]) => text.replace(/[\r\n\t]+/g, " ").trim())
-						.filter(Boolean)
-						.join(" ");
-					if (statuses && visibleWidth(statuses) > 0) lines.push(truncateToWidth(statuses, width, "…"));
-					return lines;
-			}
 		});
 	}
 
@@ -273,6 +428,14 @@ export default function (pi: ExtensionAPI) {
 		timer = setInterval(() => void refreshQuota(ctx), QUOTA_REFRESH_MS);
 		timer.unref?.();
 		void refreshQuota(ctx);
+	});
+	pi.on("provider_stream_event", (event, ctx) => {
+		// Awaited in stream order: only note the reading, refresh off the stream.
+		if (event.provider !== "openai-codex" || (event.data as any)?.type !== "codex.rate_limits") return;
+		const limits = codexLimits(event.data);
+		if (!limits) return;
+		saveLimits("codex", limits);
+		setTimeout(() => void refreshQuota(ctx), 0);
 	});
 	pi.on("model_select", async (_event, ctx) => {
 		void refreshQuota(ctx);

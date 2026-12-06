@@ -327,8 +327,9 @@ def rebuild_context_bar(m):
         # Fallback: just shorten 1000k -> 1m if the format is unexpected.
         label = re.sub(r"(\d+)000k", r"\g<1>m", label)
 
-    # Constant-width bar (20 chars), independent of label length.
-    full_width = 20
+    # Constant-width bar (16 chars), independent of label length. The Pi footer
+    # (dot_pi/agent/extensions/claude-statusline.ts) draws the same width.
+    full_width = 16
 
     # Pad label to full width, centered
     text = label.center(full_width)
