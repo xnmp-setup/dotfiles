@@ -1,12 +1,13 @@
 # Ghostty has no WezTerm-style format-tab-title callback, so keep the animator
-# in the originating shell and let Claude/Codex hooks update its private state
-# directory. The Antigravity CLI (agy) has no such hooks, so its title stays
-# idle; it is wrapped for the page-scroll routing marker alone. OSC 2 changes
-# the title. OSC 4 reserves palette entry 255 as a
-# per-surface state channel consumed by agent-aurora.glsl; OSC 104 restores it.
+# in the originating shell and let agent hooks/extensions (Claude, Codex,
+# Antigravity, Pi) update its private state directory. OSC 2 changes the title.
+# OSC 4 reserves palette entry 255 as a per-surface state channel consumed by
+# agent-aurora.glsl; OSC 104 restores it.
 typeset -gA __ghostty_agent_markers=(
   claude $'\U000e0063\U000e006c\U000e0061\U000e0075\U000e0064\U000e0065\U000e007f'
   codex  $'\U000e0063\U000e006f\U000e0064\U000e0065\U000e0078\U000e007f'
+  agy    $'\U000e0061\U000e0067\U000e0079\U000e007f'
+  pi     $'\U000e0070\U000e0069\U000e007f'
 )
 
 __ghostty_agent_shader_sequence() {
@@ -69,11 +70,21 @@ __ghostty_agent_animation() {
     agy)
       # Inline rendering leaves its transcript in terminal scrollback, as
       # Codex does, so plain page keys scroll the terminal like Codex's.
+      # All animation frames share identical advance width in proportional UI
+      # fonts so the tab label never shifts horizontally.
       idle_marker='◆︎'
-      attention_marker='◆︎'
-      working_signal='#7aadcc'
-      frames=('◆︎')
+      attention_marker='❖︎'
+      working_signal='#6d9ef0'
+      frames=(✧︎ ✦︎ ✥︎ ✤︎ ✥︎ ✦︎)
       routing_marker=$__ghostty_page_scroll_marker
+      ;;
+    pi)
+      # Rotating half-circles share identical advance width in proportional UI
+      # fonts so the tab label stays rock-steady while animating.
+      idle_marker='π'
+      attention_marker='◉︎'
+      working_signal='#7ec48e'
+      frames=(◐︎ ◓︎ ◑︎ ◒︎)
       ;;
   esac
 
@@ -209,6 +220,9 @@ __ghostty_run_agent() {
       # command, so the animator is its only OSC 2 writer.
       title=Antigravity
       ;;
+    pi)
+      title="${PWD:t}"
+      ;;
   esac
   printf '%s\n' "$agent_kind" >| "$state_dir/agent-kind"
 
@@ -244,4 +258,8 @@ codex() {
 
 agy() {
   __ghostty_run_agent agy "$@"
+}
+
+pi() {
+  __ghostty_run_agent pi "$@"
 }

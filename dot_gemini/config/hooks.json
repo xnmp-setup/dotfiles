@@ -1,0 +1,37 @@
+{
+  "terminal-agent-status": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/wezterm-agent-status done agy",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/wezterm-agent-status working agy",
+        "timeout": 5
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/wezterm-agent-status working agy",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/wezterm-agent-status done agy",
+        "timeout": 5
+      }
+    ]
+  }
+}

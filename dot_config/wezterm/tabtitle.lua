@@ -57,7 +57,9 @@ function M.resolve_foreground(user_vars, foreground_process_name)
   local foreground = foreground_process_name or ''
   local basename = (foreground:match('[^/\\]+$') or foreground):lower()
   local agent = user_vars.agent_kind
-  if basename == 'wslhost.exe' and (agent == 'claude' or agent == 'codex') then
+  if basename == 'wslhost.exe'
+    and (agent == 'claude' or agent == 'codex' or agent == 'agy' or agent == 'pi')
+  then
     return agent
   end
   return foreground

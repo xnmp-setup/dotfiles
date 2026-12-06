@@ -26,10 +26,13 @@ local agent = {
   status_of = function(_, user_vars) return (user_vars or {}).agent_status or 'done' end,
   of_pane = function(process, user_vars)
     local kind = (user_vars or {}).agent_kind
-    if kind == 'claude' or kind == 'codex' then return kind end
+    if kind == 'claude' or kind == 'codex' or kind == 'agy' or kind == 'pi' then return kind end
     process = (process or ''):lower()
     if process:find('claude') then return 'claude' end
     if process:find('codex') then return 'codex' end
+    local base = (process:match('[^/\\]+$') or process):gsub('%.exe$', '')
+    if base == 'agy' then return 'agy' end
+    if base == 'pi' then return 'pi' end
   end,
   window_has_working = function() return false end,
 }
@@ -263,6 +266,47 @@ eq(
   },
   '  ❯ chezmoi '
 )
+
+clock_ms = 0
+local working_agy_first = rendered {
+  tab_id = 9,
+  title = '',
+  process = '/usr/bin/agy',
+  user_vars = { agent_kind = 'agy', agent_status = 'working' },
+}
+clock_ms = 400
+local working_agy_second = rendered {
+  tab_id = 9,
+  title = '',
+  process = '/usr/bin/agy',
+  user_vars = { agent_kind = 'agy', agent_status = 'working' },
+}
+eq('agy/working marker animates/first glyph', working_agy_first.marker, '✧︎')
+eq('agy/working marker animates/second glyph', working_agy_second.marker, '✦︎')
+eq('agy/blank title falls back to cwd', working_agy_first.text, '  ✧︎ chezmoi ')
+
+clock_ms = 0
+local working_pi_first = rendered {
+  tab_id = 10,
+  title = '',
+  process = '/usr/bin/node',
+  user_vars = { agent_kind = 'pi', agent_status = 'working' },
+}
+clock_ms = 400
+local working_pi_second = rendered {
+  tab_id = 10,
+  title = '',
+  process = '/usr/bin/node',
+  user_vars = { agent_kind = 'pi', agent_status = 'working' },
+}
+eq('pi/working marker animates/first glyph', working_pi_first.marker, '◐︎')
+eq('pi/working marker animates/second glyph', working_pi_second.marker, '◓︎')
+eq('pi/idle marker uses pi glyph', render {
+  tab_id = 11,
+  title = '',
+  process = '/usr/bin/node',
+  user_vars = { agent_kind = 'pi' },
+}, '  π chezmoi ')
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

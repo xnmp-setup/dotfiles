@@ -74,11 +74,23 @@ local function user_var(user_vars, name)
   return ok and value or nil
 end
 
+local KNOWN_AGENTS = {
+  claude = true,
+  codex = true,
+  agy = true,
+  pi = true,
+}
+
 local function agent_named_in(s)
   if not s or s == '' then return nil end
   s = s:lower()
   if s:find('claude') then return 'claude' end
   if s:find('codex') then return 'codex' end
+  -- Short names like "agy" and "pi" must match the executable basename exactly
+  -- so unrelated binaries (ping, pip, picom, etc.) never match.
+  local base = (s:match('[^/\\]+$') or s):gsub('%.exe$', '')
+  if base == 'agy' then return 'agy' end
+  if base == 'pi' then return 'pi' end
   return nil
 end
 
@@ -86,10 +98,10 @@ end
 -- Never inspect argv here: format-tab-title runs on WezTerm's GUI thread, and a
 -- synchronous mux/process query in this path can freeze both rendering and the
 -- embedded mux. Direct process-name matching remains only as a compatibility
--- fallback for native Claude panes created before agent_kind was introduced.
+-- fallback for native agent panes before agent_kind is set.
 local function agent_of_pane(proc, user_vars)
   local kind = user_var(user_vars, 'agent_kind')
-  if kind == 'claude' or kind == 'codex' then return kind end
+  if KNOWN_AGENTS[kind] then return kind end
   return agent_named_in(proc)
 end
 
@@ -133,7 +145,10 @@ local function resume_args_for(pane)
   if kind == 'claude' then
     return session_id and { 'claude', '--resume', session_id } or { 'claude', '--resume' }
   end
-  return session_id and { 'codex', 'resume', session_id } or { 'codex', 'resume' }
+  if kind == 'codex' then
+    return session_id and { 'codex', 'resume', session_id } or { 'codex', 'resume' }
+  end
+  return nil
 end
 
 -- Plain page keys scroll terminal history only when zsh itself, Codex or the
@@ -152,7 +167,7 @@ local function state_cache_path(runtime_root, gui_pid, pane_id, kind)
   if type(runtime_root) ~= 'string' or runtime_root:sub(1, 1) ~= '/' then return nil end
   if type(gui_pid) ~= 'number' or gui_pid < 1 or gui_pid % 1 ~= 0 then return nil end
   if type(pane_id) ~= 'number' or pane_id < 0 or pane_id % 1 ~= 0 then return nil end
-  if kind ~= 'claude' and kind ~= 'codex' then return nil end
+  if not KNOWN_AGENTS[kind] then return nil end
   return string.format(
     '%s/wezterm-agent-state.gui-sock-%d.%d.%s',
     runtime_root,

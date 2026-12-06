@@ -50,12 +50,28 @@ end
 
 eq('registers status event', type(callbacks['user-var-changed']), 'function')
 eq('identity/user-var', agent.of_pane('/usr/bin/zsh', { agent_kind = 'codex' }), 'codex')
+eq('identity/user-var agy', agent.of_pane('/usr/bin/zsh', { agent_kind = 'agy' }), 'agy')
+eq('identity/user-var pi', agent.of_pane('/usr/bin/node', { agent_kind = 'pi' }), 'pi')
 eq('identity/process fallback', agent.of_pane('/opt/claude', {}), 'claude')
+eq('identity/process fallback agy', agent.of_pane('/usr/bin/agy', {}), 'agy')
+eq('identity/process fallback pi', agent.of_pane('/home/u/.nvm/bin/pi', {}), 'pi')
+eq('identity/process pi does not match ping', agent.of_pane('/usr/bin/ping', {}), nil)
+eq('identity/process pi does not match pip', agent.of_pane('/usr/bin/pip', {}), nil)
 eq('identity/plain process', agent.of_pane('/usr/bin/zsh', {}), nil)
 eq(
   'state cache/path namespaces gui and pane',
   agent.state_cache_path('/run/user/1000', 42, 7, 'codex'),
   '/run/user/1000/wezterm-agent-state.gui-sock-42.7.codex'
+)
+eq(
+  'state cache/path accepts agy',
+  agent.state_cache_path('/run/user/1000', 42, 7, 'agy'),
+  '/run/user/1000/wezterm-agent-state.gui-sock-42.7.agy'
+)
+eq(
+  'state cache/path accepts pi',
+  agent.state_cache_path('/run/user/1000', 42, 7, 'pi'),
+  '/run/user/1000/wezterm-agent-state.gui-sock-42.7.pi'
 )
 eq('state cache/rejects relative root', agent.state_cache_path('tmp', 42, 7, 'codex'), nil)
 eq('state cache/rejects unknown kind', agent.state_cache_path('/tmp', 42, 7, 'other'), nil)
@@ -77,6 +93,8 @@ args_eq('resume/malformed id cannot become option', agent.resume_args_for(
   pane(33, '/usr/bin/zsh', { agent_kind = 'codex', agent_session_id = '--dangerously-bypass-approvals-and-sandbox' })
 ), { 'codex', 'resume' })
 eq('resume/unrecognized process', agent.resume_args_for(pane(34, '/usr/bin/helix')), nil)
+eq('resume/agy returns nil', agent.resume_args_for(pane(35, '/usr/bin/agy', { agent_kind = 'agy' })), nil)
+eq('resume/pi returns nil', agent.resume_args_for(pane(36, '/usr/bin/node', { agent_kind = 'pi' })), nil)
 
 local p = pane(7, '/usr/bin/claude', { agent_status = 'working' })
 eq('status/user-var fallback', agent.status_of(7, p:get_user_vars()), 'working')

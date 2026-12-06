@@ -1,13 +1,15 @@
-// agent-aurora.glsl — Claude/Codex activity at the terminal's top edge
+// agent-aurora.glsl — Coding-agent activity at the terminal's top edge
 //
 // The shell integration reserves palette entry 255 as a per-surface state
 // channel. The entry is restored as soon as the agent stops, so ordinary
 // terminals and unrelated progress reporters are unaffected.
 //
 // Signals:
-//   Claude working  #b09ac0  -> theme magenta aurora
-//   Codex working   #7aadcc  -> theme cyan aurora
-//   Needs attention #fbbf24  -> steady theme-yellow breath
+//   Claude working      #b09ac0  -> theme magenta aurora
+//   Codex working       #7aadcc  -> theme cyan aurora
+//   Antigravity working #6d9ef0  -> theme blue aurora
+//   Pi working          #7ec48e  -> theme green aurora
+//   Needs attention     #fbbf24  -> steady theme-yellow breath
 //
 // The glow is deliberately shallow: its bright core occupies only the top few
 // pixels, while a low-opacity haze provides enough presence on a dark theme.
@@ -25,6 +27,8 @@ const float HAZE_DEPTH        = 16.0;  // pixels
 
 const vec3 CLAUDE_SIGNAL = vec3(176.0, 154.0, 192.0) / 255.0;
 const vec3 CODEX_SIGNAL  = vec3(122.0, 173.0, 204.0) / 255.0;
+const vec3 AGY_SIGNAL    = vec3(109.0, 158.0, 240.0) / 255.0;
+const vec3 PI_SIGNAL     = vec3(126.0, 196.0, 142.0) / 255.0;
 const vec3 ALERT_SIGNAL  = vec3(251.0, 191.0,  36.0) / 255.0;
 const float SIGNAL_TOLERANCE = 1.5 / 255.0;
 
@@ -39,12 +43,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec3 signal = iPalette[255];
     float claude = signalMatch(signal, CLAUDE_SIGNAL);
     float codex = signalMatch(signal, CODEX_SIGNAL);
+    float agy = signalMatch(signal, AGY_SIGNAL);
+    float pi = signalMatch(signal, PI_SIGNAL);
     float alert = signalMatch(signal, ALERT_SIGNAL);
-    float working = max(claude, codex);
+    float working = max(max(claude, codex), max(agy, pi));
 
     // Standard ANSI palette roles keep the rendered aurora in step with theme
     // changes even though the state-channel sentinel colors stay constant.
-    vec3 workingColor = claude * iPalette[5] + codex * iPalette[6];
+    vec3 workingColor = claude * iPalette[5]
+        + codex * iPalette[6]
+        + agy * iPalette[4]
+        + pi * iPalette[2];
     vec3 alertColor = iPalette[3];
 
     float x = uv.x;

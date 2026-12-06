@@ -178,6 +178,28 @@ function M.setup(deps)
         '#0E8C6E', '#10A37F', '#1FBF93', '#45D6A8', '#6FE8C0',
       }),
     },
+    agy = {
+      idle       = '◆\u{FE0E}',  -- U+25C6 black diamond
+      idle_fg    = '#4E8DF5',    -- Gemini blue
+      attention  = '❖\u{FE0E}',  -- U+2756 black diamond minus white X
+      frames = pingpong({
+        '✧\u{FE0E}', '✦\u{FE0E}', '✥\u{FE0E}', '✤\u{FE0E}',
+      }),
+      colors = pingpong({
+        '#4285F4', '#5E7CE2', '#7B68EE', '#9B5DE5', '#B388FF',
+      }),
+    },
+    pi = {
+      idle       = 'π',          -- U+03C0 Greek small letter pi
+      idle_fg    = '#3BA56D',    -- emerald green
+      attention  = '◉\u{FE0E}',  -- U+25C9 fisheye
+      frames = {
+        '◐\u{FE0E}', '◓\u{FE0E}', '◑\u{FE0E}', '◒\u{FE0E}',
+      },
+      colors = pingpong({
+        '#2E9E6B', '#42B874', '#65CC7A', '#8EDD7E', '#B7EB84',
+      }),
+    },
   }
 
   local function shimmer_grey(lo, hi, amount)
@@ -277,6 +299,12 @@ function M.setup(deps)
     -- thread is represented by its UUID (or briefly blank during startup). Keep
     -- Codex's marker/status styling and replace only that sentinel with the cwd.
     if is_codex and codex_title_is_default(title) then
+      title = cwd_basename(pane_info.current_working_dir)
+    end
+
+    -- Antigravity and Pi may leave the pane title empty at startup; fall back
+    -- to the cwd basename rather than rendering a blank tab label.
+    if agent_owns_title and not is_claude and not is_codex and (title == '' or title == '_') then
       title = cwd_basename(pane_info.current_working_dir)
     end
 

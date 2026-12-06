@@ -2,10 +2,11 @@
 # Publish coding-agent identity and state to the terminal-specific renderer.
 # WezTerm receives pane user vars; Ghostty receives atomic files in a private
 # per-invocation state directory consumed by the per-tab animator.
-# Status (working | done | attention) is passed as $1.
+# Usage: wezterm-agent-status <working|done|attention|notification> [agent_kind]
 #
-# Shared by both agents. Claude exports CLAUDECODE/CLAUDE_PID to its hooks;
-# invocations without either marker come from the Codex hook configuration.
+# Shared by Claude Code, Codex, Antigravity (agy), and Pi. Claude exports
+# CLAUDECODE/CLAUDE_PID to its hooks; agy and pi pass their agent_kind as $2;
+# invocations without either come from the Codex hook configuration.
 #   Claude Code  ~/.claude/settings.json  "hooks"
 #     working   <- UserPromptSubmit, PreToolUse, PostToolUse
 #     attention <- PermissionRequest (immediate; fires only on a real dialog)
@@ -15,6 +16,13 @@
 #     working   <- UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse
 #     attention <- PreToolUse/request_user_input (resolved from the hook payload)
 #     done      <- Stop, SessionEnd
+#   Antigravity  ~/.gemini/config/hooks.json  (passes "agy" as $2)
+#     working   <- PreInvocation, PostToolUse
+#     done      <- SessionStart, Stop
+#     Emits {} on stdout to satisfy Antigravity's JSON hook output contract.
+#   Pi           ~/.pi/agent/extensions/terminal-agent-status.js  (passes "pi" as $2)
+#     working   <- agent_start
+#     done      <- session_start, agent_end, session_shutdown
 #   Codex routes permission requests to its configured auto-reviewer, so they
 #   represent agent work rather than human input. Codex exposes no hook after an
 #   auto-review decision, which means marking PermissionRequest as attention
@@ -42,6 +50,16 @@
 # which also works for Claude hooks that have no controlling terminal.
 
 status="$1"
+explicit_agent="${2:-}"
+
+# Antigravity hooks require a JSON object on stdout on every exit path, even
+# when running outside Ghostty/WezTerm (e.g. Antigravity IDE or another TTY).
+# All terminal control sequences below go to /dev/tty or the resolved pane tty,
+# never stdout, so emitting {} here cannot interfere with anything.
+if [ "$explicit_agent" = "agy" ]; then
+  printf '{}\n'
+fi
+
 [ -z "$status" ] && exit 0
 
 # Read the hook JSON payload (drains stdin so the pipe never blocks).
@@ -83,7 +101,9 @@ case "$payload" in
 esac
 
 # Determine identity once for both terminal renderers.
-if [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_PID:-}" ]; then
+if [ -n "$explicit_agent" ]; then
+  agent_kind=$explicit_agent
+elif [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_PID:-}" ]; then
   agent_kind=claude
 else
   agent_kind=codex
@@ -100,9 +120,9 @@ then
   # queries out of WezTerm and unrelated terminals so their behavior and hook
   # cost stay exactly as before.
   session_id=$(printf '%s' "$payload" \
-    | jq -r '.session_id // .thread_id // empty' 2>/dev/null)
+    | jq -r '.session_id // .thread_id // .conversationId // empty' 2>/dev/null)
   transcript_path=$(printf '%s' "$payload" \
-    | jq -r '.transcript_path // empty' 2>/dev/null)
+    | jq -r '.transcript_path // .transcriptPath // empty' 2>/dev/null)
   if [ "$agent_kind" = "codex" ] && [ -n "${CODEX_THREAD_ID:-}" ]; then
     session_id=$CODEX_THREAD_ID
   fi
@@ -208,7 +228,7 @@ if [ -z "$session_b64" ]; then
   session_id=${CODEX_THREAD_ID:-}
   if [ -z "$session_id" ]; then
     session_id=$(printf '%s' "$payload" \
-      | jq -r '.session_id // .thread_id // empty' 2>/dev/null)
+      | jq -r '.session_id // .thread_id // .conversationId // empty' 2>/dev/null)
   fi
   if [ -n "$session_id" ]; then
     session_b64=$(printf '%s' "$session_id" | base64 | tr -d '\n')
@@ -229,11 +249,14 @@ fi
 # draw from tiny sets, so their encodings are inlined rather than costing
 # additional `base64 | tr` pipelines per invocation.
 # Regenerate after changing either set:
-#   for v in claude codex working done attention; do
+#   for v in claude codex agy pi working done attention; do
 #     printf '%s %s\n' "$v" "$(printf '%s' "$v" | base64 | tr -d '\n')"; done
 case "$agent_kind" in
   claude) kind_b64=Y2xhdWRl ;;
   codex)  kind_b64=Y29kZXg= ;;
+  agy)    kind_b64=YWd5 ;;
+  pi)     kind_b64=cGk= ;;
+  *)      kind_b64=$(printf '%s' "$agent_kind" | base64 | tr -d '\n') ;;
 esac
 # $1 is not validated anywhere upstream, so an unknown status can still reach
 # here; encode those the slow way rather than emitting an empty user var.

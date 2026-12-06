@@ -96,6 +96,10 @@ eq('resolve/var first word', resolve({ WEZTERM_PROG = 'git status' }, 'C:\\wslho
 eq('resolve/var claude cmdline', resolve({ WEZTERM_PROG = 'claude --resume' }, 'wslhost.exe'), 'claude')
 eq('resolve/agent kind recovers from WSL proxy',
   resolve({ agent_kind = 'codex' }, 'C:\\Windows\\System32\\wslhost.exe'), 'codex')
+eq('resolve/agy kind recovers from WSL proxy',
+  resolve({ agent_kind = 'agy' }, 'C:\\Windows\\System32\\wslhost.exe'), 'agy')
+eq('resolve/pi kind recovers from WSL proxy',
+  resolve({ agent_kind = 'pi' }, 'C:\\Windows\\System32\\wslhost.exe'), 'pi')
 eq('resolve/WSL proxy without agent remains unchanged',
   resolve({}, 'C:\\Windows\\System32\\wslhost.exe'), 'C:\\Windows\\System32\\wslhost.exe')
 
