@@ -26,16 +26,17 @@ PanelWindow {
     readonly property var colors: theme.colors
 
     // Geometry, in px.
-    readonly property int iconSize: 44
+    readonly property int iconSize: 40
     readonly property int spacing: 6
-    readonly property int padX: 9
-    readonly property int padTop: 7
-    readonly property int padBottom: 6
-    readonly property int liftDistance: 6
-    readonly property int bottomMargin: 10
+    readonly property int padX: 8
+    readonly property int padTop: 6
+    readonly property int padBottom: 5
+    readonly property int liftDistance: 5
+    readonly property int bottomMargin: 8
     readonly property int barHeight: padTop + iconSize + 8 + padBottom
     readonly property int headroom: 340
     readonly property int slot: iconSize + spacing
+    readonly property real minWidthFraction: 1 / 3
 
     // Interaction state.
     property Item hoveredIcon: null
@@ -258,9 +259,11 @@ PanelWindow {
 
         x: Math.round((dock.width - width) / 2)
         y: dock.headroom + dock.hideOffset
-        width: row.implicitWidth + 2 * dock.padX
+        // At least a third of the screen, so a few pinned apps still sit on
+        // a substantial shelf; the icons stay centred within it.
+        width: Math.max(row.implicitWidth + 2 * dock.padX, Math.round(dock.width * dock.minWidthFraction))
         height: dock.barHeight
-        radius: 19
+        radius: 24
         color: Qt.alpha(Qt.tint(dock.colors.background, Qt.alpha(dock.colors.surface, 0.5)),
             dock.theme.light ? 0.32 : 0.2)
         border.width: 1
