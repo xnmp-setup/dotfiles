@@ -1,0 +1,35 @@
+{
+  "shortcuts": [
+    {"keys": "ctrl+r", "action": "session.switch"},
+    {"keys": "ctrl+k", "action": null},
+
+    {"keys": "ctrl+shift+,", "action": "client.config.reload"},
+    {"keys": "ctrl+w", "action": "client.close"},
+    {"keys": "ctrl+t", "action": "client.tab.new"},
+    {"keys": "ctrl+shift+t", "action": "client.undo_close"},
+    {"keys": "ctrl+n", "action": "session.new"},
+
+    {"keys": "ctrl+c", "action": "pane.copy"},
+    {"keys": "ctrl+v", "action": "pane.paste"},
+    {"keys": "shift+insert", "action": "pane.paste"},
+
+    {"keys": "ctrl+backspace", "action": "pane.send_key", "args": {"key": "ctrl+w"}},
+    {"keys": "ctrl+delete", "action": "pane.send_key", "args": {"key": "alt+d"}},
+    {"keys": "alt+delete", "action": "pane.send_key", "args": {"key": "alt+d"}},
+    {"keys": "ctrl+shift+k", "action": "pane.send_key", "args": {"key": "ctrl+k"}},
+    {"keys": "super+/", "action": "pane.send_key", "args": {"key": "ctrl+/"}},
+
+    {"keys": "alt+super+'", "action": "pane.split", "args": {"direction": "right"}},
+    {"keys": "alt+super+l", "action": "pane.split", "args": {"direction": "left"}},
+    {"keys": "alt+super+p", "action": "pane.split", "args": {"direction": "up"}},
+    {"keys": "alt+super+;", "action": "pane.split", "args": {"direction": "down"}},
+    {"keys": "alt+o", "action": "pane.zoom"},
+    {"keys": "super+l", "action": "pane.focus", "args": {"direction": "left"}},
+    {"keys": "super+p", "action": "pane.focus", "args": {"direction": "up"}},
+    {"keys": "super+;", "action": "pane.focus", "args": {"direction": "down"}},
+    {"keys": "super+'", "action": "pane.focus", "args": {"direction": "right"}},
+
+    {"keys": "shift+pageup", "action": "client.scroll.page_up"},
+    {"keys": "shift+pagedown", "action": "client.scroll.page_down"}
+  ]
+}
