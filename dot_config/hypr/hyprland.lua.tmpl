@@ -8,9 +8,10 @@
 -- Layout is "lua:nary" (see nary.lua): an N-ary tiling tree, so three windows
 -- can be equal peers rather than dwindle's forced binary nesting.
 
--- Hyprland keeps Lua's package.loaded table across config reloads. Force the
--- stateful module graph fresh before constructing new handlers; otherwise a
--- chezmoi apply + `hyprctl reload` rereads this file but executes the old code.
+-- Hyprland before 0.57 kept Lua's package.loaded table across config reloads;
+-- 0.57 rebuilds the whole Lua state, so nothing survives one (state that must
+-- goes through state_store.lua). Keep forcing the module graph fresh so a
+-- chezmoi apply + `hyprctl reload` never executes stale code on either.
 for _, module in ipairs({
     "nary",
     "window_drag",
@@ -28,6 +29,7 @@ for _, module in ipairs({
     "window_actions",
     "window_model",
     "page_key_routing",
+    "state_store",
 }) do
     package.loaded[module] = nil
 end
@@ -497,13 +499,19 @@ hl.window_rule({ name = "imv-size",   match = { class = "^imv$" }, size = "75% 7
 hl.window_rule({ name = "thunar-dialog-float",  match = { class = "[Tt]hunar", title = "negative:.*[Tt]hunar.*" }, float = true })
 hl.window_rule({ name = "thunar-dialog-center", match = { class = "[Tt]hunar", title = "negative:.*[Tt]hunar.*" }, center = true })
 
--- package.loaded outlives `hyprctl reload` (see the module reset at the top),
--- so which windows untiled mode floated survives one; the code still reloads.
-package.loaded["untiled_mode.state"] = package.loaded["untiled_mode.state"] or {}
+-- Which windows untiled mode floated must survive `hyprctl reload`, which
+-- rebuilds the whole Lua state (package.loaded too) since Hyprland 0.57. The
+-- file lives in the instance's runtime dir, so it dies with the compositor;
+-- outside a Hyprland session the path is nil and the state is memory-only.
+local state_store = require("state_store")
+local untiled_state_path = state_store.instance_path("untiled_mode")
 untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
     arrange_layout = function(id, rects) return nary.arrange(nary.space(id), rects) end,
-    state = package.loaded["untiled_mode.state"],
+    state = state_store.load(untiled_state_path) or {},
+    persist = function(state) state_store.save(untiled_state_path, state) end,
+    -- New windows open top-centre (the Ctrl+Cmd+Up spot), not full screen.
+    place_new = floating_snap.place_top_centre,
 })
 -- F1 on an untiled workspace spreads its floats like macOS Mission Control
 -- rather than tiling them; see mission_control.lua.

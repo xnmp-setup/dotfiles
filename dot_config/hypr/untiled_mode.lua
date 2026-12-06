@@ -28,6 +28,11 @@ end
 ---   arrange_layout = function(workspace_id, rects): stage a tiling drawn from
 ---     floating boxes, put in place by the layout("restore") after tiling,
 ---   state = table that outlives this controller,
+---   persist = function(state): called after anything changes `state`, to
+---     keep it somewhere a reload cannot reach (Hyprland 0.57 rebuilds the
+---     whole Lua state on `hyprctl reload`, package.loaded included),
+---   place_new = function(window): position a window this mode floated as it
+---     opened; without it the float keeps its tile's (often full-screen) box,
 --- }
 --- `hyprctl reload` builds a new controller while the windows it floated stay
 --- floating. Nothing on screen tells those apart from windows that float on
@@ -36,9 +41,20 @@ end
 function M.new(hl, options)
     options = options or {}
     local state = options.state or {}
-    state.modes = state.modes or {}
-    state.pending_tile = state.pending_tile or {}
-    state.geometries = state.geometries or {}
+    -- A persisted file may be foreign or hand-edited: keep only well-formed
+    -- parts, so a bad file costs the remembered state, never the config load.
+    local function table_or_new(value)
+        return type(value) == "table" and value or {}
+    end
+    state.modes = table_or_new(state.modes)
+    for id, mode in pairs(state.modes) do
+        if type(mode) ~= "table" or type(mode.owned) ~= "table" then state.modes[id] = nil end
+    end
+    state.pending_tile = table_or_new(state.pending_tile)
+    state.geometries = table_or_new(state.geometries)
+    for id, saved in pairs(state.geometries) do
+        if type(saved) ~= "table" then state.geometries[id] = nil end
+    end
     -- modes[id].owned contains only windows changed from tiled to floating by
     -- this mode. pending_tile covers one of those windows temporarily parked
     -- on a special workspace when its home mode is switched off.
@@ -48,6 +64,16 @@ function M.new(hl, options)
     -- window on each workspace. Tables are copied because Hyprland's window
     -- handles expose live vector objects which change as soon as tiling runs.
     local geometries = state.geometries
+
+    -- Every entry point that can change `state` hands it to persist on exit.
+    local function persisting(fn)
+        return function(...)
+            local results = table.pack(fn(...))
+            if options.persist then options.persist(state) end
+            return table.unpack(results, 1, results.n)
+        end
+    end
+    local on = function(event, fn) hl.on(event, persisting(fn)) end
 
     local function copy_geometry(window)
         local at, size = window and window.at, window and window.size
@@ -209,7 +235,7 @@ function M.new(hl, options)
     -- that arrived already floating can leave out of step with what is shown.
     -- Anything tiled: float the lot. Everything floating: tile the lot, dialogs
     -- included. Pinned windows belong to every workspace and are left alone.
-    local function toggle()
+    local toggle = persisting(function()
         local id = workspace_id(visible_workspace())
         if not id then return false end
 
@@ -239,12 +265,12 @@ function M.new(hl, options)
         for _, window in ipairs(floating) do tile(window) end
         hl.dispatch(hl.dsp.layout("restore"))
         return true
-    end
+    end)
 
     -- Suspend the opt-out while exposé lays out selectable panes. Ownership
     -- stays attached to this mode, and the returned continuation can resume
     -- only that exact workspace/mode, even if focus changes or it is removed.
-    local function begin_selection()
+    local begin_selection = persisting(function()
         local id = workspace_id(visible_workspace())
         local mode = id and modes[id]
         if not mode or mode.suspended then return nil end
@@ -259,11 +285,11 @@ function M.new(hl, options)
         mode.suspended = true
         for _, window in ipairs(owned) do tile(window) end
         hl.dispatch(hl.dsp.layout("restore"))
-        return function()
+        return persisting(function()
             if modes[id] ~= mode or not mode.suspended then return false end
             return enable(id, mode)
-        end
-    end
+        end)
+    end)
 
     -- Ownership lives in memory and dies with the compositor, while session
     -- restore brings the windows back floating. The session asks `owns` when
@@ -274,7 +300,7 @@ function M.new(hl, options)
         return identity ~= nil and owner_of(identity) ~= nil
     end
 
-    local function adopt(id, window)
+    local adopt = persisting(function(id, window)
         local identity = window_id(window)
         if not (type(id) == "number" and id > 0 and identity and window and window.mapped) then
             return false
@@ -290,15 +316,19 @@ function M.new(hl, options)
             hl.dispatch(hl.dsp.window.float({ action = "on", window = window }))
         end
         return true
-    end
-
-    hl.on("window.open", function(window)
-        local id = workspace_id(window and window.workspace)
-        local mode = id and modes[id]
-        if mode then float_for(mode, window) end
     end)
 
-    hl.on("window.move_to_workspace", function(window, destination)
+    on("window.open", function(window)
+        local id = workspace_id(window and window.workspace)
+        local mode = id and modes[id]
+        if mode and float_for(mode, window) and options.place_new then
+            -- Ownership is already taken; a placement failure must not stop
+            -- it being persisted (the window just keeps its tile's box).
+            pcall(options.place_new, window)
+        end
+    end)
+
+    on("window.move_to_workspace", function(window, destination)
         local identity = window_id(window)
         if not identity then return end
 
@@ -331,7 +361,7 @@ function M.new(hl, options)
         end
     end)
 
-    hl.on("window.close", function(window)
+    on("window.close", function(window)
         local identity = window_id(window)
         if not identity then return end
         pending_tile[identity] = nil
@@ -339,7 +369,7 @@ function M.new(hl, options)
         for _, mode in pairs(modes) do mode.owned[identity] = nil end
     end)
 
-    hl.on("workspace.removed", function(workspace)
+    on("workspace.removed", function(workspace)
         local id = workspace_id(workspace)
         if id then
             disable(id, false)

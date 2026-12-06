@@ -318,7 +318,20 @@ function M.new(hl, options)
         if window then remembered[tostring(window.stable_id)] = nil end
     end)
 
-    return { press = press }
+    -- Where Up would put the window: the spot a new float on an untiled
+    -- workspace opens at, rather than the full-screen box of the tile it
+    -- briefly was.
+    local function place_top_centre(window)
+        -- A window that asked for fullscreen keeps it.
+        if not window or (tonumber(window.fullscreen) or 0) ~= 0 then return false end
+        local monitor = monitor_of(window)
+        if not monitor then return false end
+        local area = geometry(monitor)
+        place(window, monitor, M.top_centre(area.w / area.h))
+        return true
+    end
+
+    return { press = press, place_top_centre = place_top_centre }
 end
 
 return M

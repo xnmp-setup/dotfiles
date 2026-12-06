@@ -299,5 +299,12 @@ rt = runtime()
 rt.window.at = nil
 equal("a float without geometry is not handled", rt.control.press("right"), false)
 
+rt = runtime()
+equal("a new float can be placed top-centre", rt.control.place_top_centre(rt.window), true)
+box_is("at the same spot Up uses", rt.box(), cell(132, 7, 736, 466))
+rt = runtime({ fullscreen = 1 })
+equal("a fullscreen window is not placed", rt.control.place_top_centre(rt.window), false)
+box_is("and keeps its box", rt.box(), cell(100, 100, 200, 150))
+
 io.write(("%d checks, %d failures\n"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

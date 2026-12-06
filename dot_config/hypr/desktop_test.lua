@@ -1219,6 +1219,56 @@ do
     check("controllers without shared state start clean", not fresh.is_active(ws))
 end
 
+-- Hyprland 0.57 rebuilds the Lua state on reload, so the mode only survives
+-- through what it persisted: a reload is modelled as encode -> decode.
+do
+    local state_store = require("state_store")
+    local ws = { id = 1 }
+    local editor = window("editor", "editor", ws, 0)
+    local windows = { editor }
+    local saved
+    local persist = function(state) saved = state_store.encode(state) end
+    untiled_modes.new(fake_runtime({ active = editor, windows = windows, workspace = ws }),
+        { persist = persist }).toggle()
+    check("arming the mode persists it", saved ~= nil)
+
+    local hl, control = fake_runtime({ active = editor, windows = windows, workspace = ws })
+    local placed = {}
+    local reloaded = untiled_modes.new(hl, {
+        state = state_store.decode(saved),
+        persist = persist,
+        place_new = function(w) placed[#placed + 1] = w end,
+    })
+    check("the mode survives a reload through persisted state", reloaded.is_active(ws))
+    local opened = window("opened", "google-chrome", ws, 1)
+    windows[#windows + 1] = opened
+    control.emit("window.open", opened)
+    check("a window opened after the reload floats", opened.floating)
+    equal("and is placed", placed[1], opened)
+
+    local again = untiled_modes.new(fake_runtime({ active = editor, windows = windows, workspace = ws }),
+        { state = state_store.decode(saved), persist = persist })
+    check("ownership of the new window was persisted too", again.toggle() and not opened.floating)
+    local junk = untiled_modes.new(fake_runtime({ windows = windows, workspace = ws }),
+        { state = { modes = { [1] = { suspended = false }, [2] = 7 }, geometries = 5, pending_tile = "x" } })
+    check("a malformed persisted state loads as empty", not junk.is_active(ws))
+    local failed_saved
+    local hl2, control2 = fake_runtime({ active = editor, windows = windows, workspace = ws })
+    local failing = untiled_modes.new(hl2, {
+        place_new = function() error("odd monitor") end,
+        persist = function(state) failed_saved = state_store.encode(state) end,
+    })
+    failing.toggle()
+    local late = window("late", "terminal", ws, 2)
+    windows[#windows + 1] = late
+    control2.emit("window.open", late)
+    check("a failed placement still floats the window", late.floating)
+    check("and its ownership is persisted", failed_saved:find('"late"', 1, true) ~= nil)
+    check("switching off persists the mode as off",
+        not untiled_modes.new(fake_runtime({ windows = windows, workspace = ws }),
+            { state = state_store.decode(saved) }).is_active(ws))
+end
+
 do
     local ws = { id = 1 }
     local tiled = window("tiled", "editor", ws, 0)
@@ -1231,7 +1281,10 @@ do
         windows = windows,
         workspace = ws,
     })
-    local untiled = untiled_modes.new(hl)
+    local placed = {}
+    local untiled = untiled_modes.new(hl, {
+        place_new = function(w) placed[#placed + 1] = w end,
+    })
 
     check("untiled mode enables on the active workspace", untiled.toggle())
     check("untiled mode records workspace scope", untiled.is_active(ws))
@@ -1243,6 +1296,14 @@ do
     windows[#windows + 1] = opened
     control.emit("window.open", opened)
     check("windows opened on an untiled workspace also float", opened.floating)
+    equal("and are handed over for placement", placed[1], opened)
+    local opened_dialog = window("opened-dialog", "dialog", ws, 0)
+    opened_dialog.floating = true
+    windows[#windows + 1] = opened_dialog
+    control.emit("window.open", opened_dialog)
+    equal("a window that opens floating keeps its own placement", #placed, 1)
+    control.emit("window.open", window("elsewhere", "terminal", { id = 2 }, 0))
+    equal("windows on a tiling workspace are not placed", #placed, 1)
 
     local other = { id = 2 }
     opened.workspace = other
