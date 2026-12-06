@@ -24,6 +24,8 @@ source "$set_theme_script_dir/lib/agy-theme.sh"
 source "$set_theme_script_dir/lib/claude-theme.sh"
 # shellcheck source=lib/darkreader-theme.sh
 source "$set_theme_script_dir/lib/darkreader-theme.sh"
+# shellcheck source=lib/pi-theme.sh
+source "$set_theme_script_dir/lib/pi-theme.sh"
 # shellcheck source=lib/desktop-color-scheme.sh
 source "$set_theme_script_dir/lib/desktop-color-scheme.sh"
 # shellcheck source=lib/g560-theme.sh
@@ -1411,6 +1413,24 @@ else
     skipped+=("Claude Code ($claude_error; using the plain $theme_mode theme)")
   else
     skipped+=("Claude Code ($claude_error; $claude_theme_error)")
+  fi
+fi
+
+# --- Pi ---
+# Claude Code's palette with the same user-message background (see
+# lib/pi-theme.sh). chezmoi's pi settings select it as "desktop"; running
+# sessions reload it live. Not gated on the pi binary, like Claude above.
+pi_theme="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/themes/desktop.json"
+if pi_generate_theme "$claude_terminal_theme" "$theme_mode" "$pi_theme"; then
+  echo "  ✓ Pi → $slug ($theme_mode)"
+  reload+=("Pi: recolours live (theme \"desktop\")")
+  ((changed++))
+else
+  pi_error="$pi_theme_error"
+  if pi_write_plain_theme "$theme_mode" "$pi_theme"; then
+    skipped+=("Pi ($pi_error; using the plain $theme_mode theme)")
+  else
+    skipped+=("Pi ($pi_error; $pi_theme_error)")
   fi
 fi
 
