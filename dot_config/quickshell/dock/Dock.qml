@@ -238,7 +238,7 @@ PanelWindow {
 
     Behavior on hideOffset {
         NumberAnimation {
-            duration: dock.shown ? 320 : 240
+            duration: dock.shown ? 160 : 120
             easing.type: dock.shown ? Easing.OutBack : Easing.InCubic
             easing.overshoot: 0.8
             onRunningChanged: if (!running && !dock.shown) dock.mapped = false
