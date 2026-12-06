@@ -1,6 +1,6 @@
 // Pi footer in the style of the Claude Code status line (~/.claude/statusline.sh):
 //
-//    chezmoi  ⎇ main • opus-5-5 · medium [ 20% of 1.0M  ]  80/120 today · …
+//    chezmoi  ⎇ main • opus-5-5 med [ 20% of 1.0M  ]  80/120 today · …
 //
 // cwd, git branch, the model without provider or "claude-" prefix plus the
 // thinking level, a context bar that turns red as it nears auto-compaction,
@@ -129,6 +129,8 @@ function family(id: string): keyof (typeof PALETTES)["dark"]["models"] {
 	}
 	return "other";
 }
+
+const EFFORT_LABELS: Record<string, string> = { minimal: "min", medium: "med" };
 
 /** "claude-opus-5-5" -> "opus-5-5"; other ids are shown as they are. */
 function modelLabel(id: string): string {
@@ -389,7 +391,10 @@ export default function (pi: ExtensionAPI) {
 				if (model) {
 					const color = palette.models[family(model.id)];
 					let label = modelLabel(model.id);
-					if (model.reasoning) label += ` · ${pi.getThinkingLevel()}`;
+					if (model.reasoning) {
+						const level = pi.getThinkingLevel();
+						label += ` ${EFFORT_LABELS[level] ?? level}`;
+					}
 					parts.push(` • \x1b[38;5;${color}m${label}\x1b[0m`);
 				}
 				const bar = contextBar(ctx, theme);
