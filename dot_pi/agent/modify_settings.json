@@ -2,8 +2,8 @@
 {{- /*
   Pi owns this file: it writes lastChangelogVersion,
   extensionChangelogVersions and `pi install`/`pi config` choices here. So
-  only the managed packages below are ensured, and every other key and
-  package entry is kept. A package listed here is added when missing
+  only the managed packages below and hideThinkingBlock are ensured, and
+  every other key and package entry is kept. A package listed here is added when missing
   (matched by its source, in string or object form). Removing it here does
   not uninstall it from machines that already have it; use `pi remove`.
   Pi installs missing packages itself at startup, so machines without pi
@@ -14,10 +14,16 @@
     Pi. Needs the agy CLI on PATH and signed in; without it the extension
     only reports that agy is missing.
   - pi-compact-tools: compact tool rows (/compact-tools). Display only.
+    Its thinking restyling is off (compact-tools.json) so it does not
+    fight pi-thinking-display over thinking blocks and Ctrl+T.
+  - pi-thinking-display: expands only the thinking run still streaming and
+    collapses it once text follows. It only acts while hideThinkingBlock is
+    true, hence that key; Ctrl+T still shows all thinking for a session.
 */ -}}
 {{- $managed := list
       "npm:pi-antigravity-thin-client"
-      "npm:pi-compact-tools" -}}
+      "npm:pi-compact-tools"
+      "npm:pi-thinking-display" -}}
 {{- $settings := dict -}}
 {{- if .chezmoi.stdin | trim -}}
 {{-   $settings = fromJson .chezmoi.stdin -}}
@@ -40,4 +46,5 @@
 {{-   end -}}
 {{- end -}}
 {{- $settings = set $settings "packages" $packages -}}
+{{- $settings = set $settings "hideThinkingBlock" true -}}
 {{- toPrettyJson "  " $settings -}}

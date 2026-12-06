@@ -1,0 +1,16 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  pi-compact-tools settings (see dot_pi/agent/modify_settings.json, which
+  installs it). `/compact-tools` saves the chosen style here, so only
+  "thinking" is managed and every other key is kept.
+  "thinking": false leaves thinking blocks to Pi and pi-thinking-display
+  instead of compact-tools restyling them and taking over Ctrl+T; tool rows
+  stay compact. With compact-tools absent this file is inert. A file that
+  is not valid JSON fails the apply instead of being replaced.
+*/ -}}
+{{- $settings := dict -}}
+{{- if .chezmoi.stdin | trim -}}
+{{-   $settings = fromJson .chezmoi.stdin -}}
+{{- end -}}
+{{- $settings = set $settings "thinking" false -}}
+{{- toPrettyJson "  " $settings -}}
