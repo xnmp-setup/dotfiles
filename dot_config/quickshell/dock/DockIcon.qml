@@ -1,5 +1,7 @@
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Window
+import "DockModel.js" as DockModel
 
 // One app in the dock: the icon, its running indicator, hover lift, launch
 // bounce, and the pointer handling that turns into a click or a drag.
@@ -63,11 +65,13 @@ Item {
             id: image
 
             anchors.centerIn: parent
-            width: icon.iconSize * (icon.info && icon.info.iconScale ? icon.info.iconScale : 1)
+            width: DockModel.iconPixels(icon.iconSize, icon.info ? icon.info.iconScale : 1)
             height: width
             visible: status === Image.Ready
             source: icon.info ? icon.info.icon : ""
-            sourceSize: Qt.size(icon.iconSize * 2, icon.iconSize * 2)
+            readonly property int decodePixels: DockModel.decodePixels(String(source), width, Screen.devicePixelRatio)
+
+            sourceSize: Qt.size(decodePixels, decodePixels)
             fillMode: Image.PreserveAspectFit
             smooth: true
             mipmap: true

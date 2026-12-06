@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Window
 import QtQml.Models
 import Quickshell
 import Quickshell.Wayland
@@ -410,10 +411,11 @@ PanelWindow {
 
         Image {
             anchors.centerIn: parent
-            width: dock.iconSize * (ghost.info && ghost.info.iconScale ? ghost.info.iconScale : 1)
+            width: DockModel.iconPixels(dock.iconSize, ghost.info ? ghost.info.iconScale : 1)
             height: width
             source: ghost.info ? ghost.info.icon : ""
-            sourceSize: Qt.size(dock.iconSize * 2, dock.iconSize * 2)
+            sourceSize: Qt.size(DockModel.decodePixels(String(source), width, Screen.devicePixelRatio),
+                                DockModel.decodePixels(String(source), width, Screen.devicePixelRatio))
             smooth: true
             mipmap: true
             layer.enabled: true

@@ -34,13 +34,17 @@ var DEFAULT_PIN_CANDIDATES = Object.freeze([
     "code"
 ]);
 
-// Icons drawn edge to edge look larger than the squircle tiles most themes
-// use, which keep a small margin, so they are shrunk to sit at the same
+// Most theme icons are a squircle tile with a small margin. Icons drawn edge
+// to edge look larger, so they are shrunk; icons with a wide transparent
+// margin look smaller, so they are grown; either way to sit at the same
 // optical size. Keyed by the desktop entry's Icon= name (or the app id when
 // there is none).
 var ICON_SCALES = Object.freeze({
-    // The ICON_OVERRIDES squircle is cropped to its edges.
-    "com.mitchellh.ghostty": 0.85,
+    // The ICON_OVERRIDES squircle is cropped to its edges, and its bright
+    // bezel reads heavier than a flat tile.
+    "com.mitchellh.ghostty": 0.93,
+    // Its tile fills only ~81% of the image.
+    "dev.shuv.rex-rune": 1.08,
     "google-chrome": 0.86,
     "google-chrome-beta": 0.86,
     "google-chrome-unstable": 0.86,
@@ -69,6 +73,33 @@ function iconOverride(names) {
             return ICON_OVERRIDES[name];
     }
     return "";
+}
+
+// The drawn size of an icon in whole logical pixels. A fractional size puts
+// the icon off the pixel grid and the GPU resamples it, which blurs it.
+function iconPixels(iconSize, scale) {
+    var size = typeof iconSize === "number" && isFinite(iconSize) && iconSize > 0 ? iconSize : 0;
+    var factor = typeof scale === "number" && isFinite(scale) && scale > 0 ? scale : 1;
+    return size > 0 ? Math.max(1, Math.round(size * factor)) : 0;
+}
+
+// Theme icons are drawn by Qt's QIcon, which picks one of the sizes an app
+// ships and will not scale it up. Asked for a small size it can hand back a
+// much smaller file (Rex Rune: 32px for an 86px request), which the dock
+// then blows up and blurs. Asking for a large size makes it pick a large file.
+var THEME_ICON_PREFIX = "image://icon/";
+var THEME_ICON_DECODE_PIXELS = 256;
+
+// The pixel size to decode an icon at, for one drawn `drawnPixels` logical
+// pixels wide on a screen of ratio `dpr`. Files are decoded at exactly twice
+// the drawn size, so the mipmapped draw averages whole 2x2 blocks and stays
+// sharp; theme icons at least THEME_ICON_DECODE_PIXELS (see above).
+function decodePixels(source, drawnPixels, dpr) {
+    var drawn = typeof drawnPixels === "number" && isFinite(drawnPixels) && drawnPixels > 0 ? drawnPixels : 0;
+    var ratio = typeof dpr === "number" && isFinite(dpr) && dpr > 0 ? dpr : 1;
+    var exact = Math.round(drawn * ratio * 2);
+    var themed = typeof source === "string" && source.indexOf(THEME_ICON_PREFIX) === 0;
+    return themed ? Math.max(THEME_ICON_DECODE_PIXELS, exact) : exact;
 }
 
 // How much of the icon box an icon fills: 1 unless listed above.

@@ -196,6 +196,51 @@ TestCase {
         compare(DockModel.iconScale("__proto__"), 1);
     }
 
+    function test_icon_pixels_are_whole(): void {
+        compare(DockModel.iconPixels(40, 0.93), 37);
+        compare(DockModel.iconPixels(40, 1.08), 43);
+        compare(DockModel.iconPixels(40, 1), 40);
+        compare(DockModel.iconPixels(40, 0.001), 1);
+    }
+
+    function test_icon_pixels_reject_malformed_input(): void {
+        compare(DockModel.iconPixels(40, undefined), 40);
+        compare(DockModel.iconPixels(40, null), 40);
+        compare(DockModel.iconPixels(40, 0), 40);
+        compare(DockModel.iconPixels(40, -2), 40);
+        compare(DockModel.iconPixels(40, NaN), 40);
+        compare(DockModel.iconPixels(40, Infinity), 40);
+        compare(DockModel.iconPixels(40, "0.5"), 40);
+        compare(DockModel.iconPixels(0, 0.9), 0);
+        compare(DockModel.iconPixels(NaN, 0.9), 0);
+        compare(DockModel.iconPixels(-40, 0.9), 0);
+    }
+
+    function test_files_decode_at_exactly_twice_drawn_size(): void {
+        compare(DockModel.decodePixels("file:///x/icon.png", 37, 1), 74);
+        compare(DockModel.decodePixels("file:///x/icon.png", 37, 2), 148);
+        compare(DockModel.decodePixels("file:///x/icon.png", 37, 1.25), 93);
+    }
+
+    function test_theme_icons_decode_large(): void {
+        compare(DockModel.decodePixels("image://icon/dev.shuv.rex-rune", 43, 1), 256);
+        // A huge or very dense icon still gets its exact double.
+        compare(DockModel.decodePixels("image://icon/x", 200, 2), 800);
+        // Only the prefix counts, not the text appearing elsewhere.
+        compare(DockModel.decodePixels("file:///image://icon/x.png", 37, 1), 74);
+    }
+
+    function test_decode_pixels_reject_malformed_input(): void {
+        compare(DockModel.decodePixels("file:///x.png", 37, 0), 74);
+        compare(DockModel.decodePixels("file:///x.png", 37, NaN), 74);
+        compare(DockModel.decodePixels("file:///x.png", 37, undefined), 74);
+        compare(DockModel.decodePixels("file:///x.png", NaN, 1), 0);
+        compare(DockModel.decodePixels("file:///x.png", -5, 1), 0);
+        compare(DockModel.decodePixels(null, 37, 1), 74);
+        compare(DockModel.decodePixels(undefined, undefined, undefined), 0);
+        compare(DockModel.decodePixels("image://icon/x", 0, 1), 256);
+    }
+
     function test_icon_override_picks_first_listed_name(): void {
         compare(DockModel.iconOverride(["com.mitchellh.ghostty"]), "com.mitchellh.ghostty.png");
         // Obsidian's entry may carry an absolute Icon= path; its id still matches.
