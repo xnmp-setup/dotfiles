@@ -185,6 +185,17 @@ TestCase {
 
     // ---- theme -------------------------------------------------------
 
+    function test_full_bleed_round_icons_are_shrunk_others_untouched(): void {
+        verify(DockModel.iconScale("google-chrome") < 1);
+        verify(DockModel.iconScale("google-chrome") > 0.5);
+        compare(DockModel.iconScale("obsidian"), 1);
+        compare(DockModel.iconScale(""), 1);
+        compare(DockModel.iconScale(null), 1);
+        compare(DockModel.iconScale(undefined), 1);
+        compare(DockModel.iconScale("toString"), 1);
+        compare(DockModel.iconScale("__proto__"), 1);
+    }
+
     function test_palette_reads_generated_theme_file(): void {
         const text = 'return {\n    mode = "light",\n    accent = "5DE5D5",\n    text = "e2e8f0",\n}';
         const palette = DockModel.parsePalette(text);

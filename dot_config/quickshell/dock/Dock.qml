@@ -409,7 +409,9 @@ PanelWindow {
         Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
         Image {
-            anchors.fill: parent
+            anchors.centerIn: parent
+            width: dock.iconSize * (ghost.info && ghost.info.iconScale ? ghost.info.iconScale : 1)
+            height: width
             source: ghost.info ? ghost.info.icon : ""
             sourceSize: Qt.size(dock.iconSize * 2, dock.iconSize * 2)
             smooth: true

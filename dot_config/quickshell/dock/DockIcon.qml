@@ -9,7 +9,7 @@ Item {
     id: icon
 
     required property string key
-    required property var info       // { name, icon, pinnable, windowCount, focused, pinned }
+    required property var info       // { name, icon, iconScale, pinnable, windowCount, focused, pinned }
     required property var colors
     required property var host
     required property int iconSize
@@ -62,7 +62,9 @@ Item {
         Image {
             id: image
 
-            anchors.fill: parent
+            anchors.centerIn: parent
+            width: icon.iconSize * (icon.info && icon.info.iconScale ? icon.info.iconScale : 1)
+            height: width
             visible: status === Image.Ready
             source: icon.info ? icon.info.icon : ""
             sourceSize: Qt.size(icon.iconSize * 2, icon.iconSize * 2)

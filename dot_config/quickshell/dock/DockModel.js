@@ -34,6 +34,24 @@ var DEFAULT_PIN_CANDIDATES = Object.freeze([
     "code"
 ]);
 
+// Icons drawn edge to edge as a circle look larger than the squircle tiles
+// most themes use, so they are shrunk to sit at the same optical size. Keyed
+// by the desktop entry's Icon= name (or the app id when there is none).
+var ICON_SCALES = Object.freeze({
+    "google-chrome": 0.86,
+    "google-chrome-beta": 0.86,
+    "google-chrome-unstable": 0.86,
+    "chromium": 0.86,
+    "chromium-browser": 0.86
+});
+
+// How much of the icon box an icon fills: 1 unless listed above.
+function iconScale(iconName) {
+    if (typeof iconName !== "string")
+        return 1;
+    return Object.prototype.hasOwnProperty.call(ICON_SCALES, iconName) ? ICON_SCALES[iconName] : 1;
+}
+
 // Reads `key = "rrggbb"` pairs from hypr's generated theme-colors.lua.
 // Unknown or malformed values fall back one colour at a time.
 function parsePalette(text) {

@@ -79,6 +79,7 @@ Scope {
         return {
             name: entry && entry.name ? entry.name : appId,
             icon: root.iconFor(entry, appId),
+            iconScale: DockModel.iconScale(entry && entry.icon ? entry.icon : appId),
             pinnable: entry !== null
         };
     }
