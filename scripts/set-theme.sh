@@ -26,6 +26,8 @@ source "$set_theme_script_dir/lib/claude-theme.sh"
 source "$set_theme_script_dir/lib/darkreader-theme.sh"
 # shellcheck source=lib/pi-theme.sh
 source "$set_theme_script_dir/lib/pi-theme.sh"
+# shellcheck source=lib/rex-rune-theme.sh
+source "$set_theme_script_dir/lib/rex-rune-theme.sh"
 # shellcheck source=lib/desktop-color-scheme.sh
 source "$set_theme_script_dir/lib/desktop-color-scheme.sh"
 # shellcheck source=lib/g560-theme.sh
@@ -1355,6 +1357,19 @@ if [[ -f "$config" ]]; then
   ((changed++))
 else
   skipped+=("Ghostty (no config at $config)")
+fi
+
+# --- Rex Rune ---
+# Reuses Ghostty's theme files directly ("ghostty:<title>" for chrome and
+# "named:<title>" for the terminal; see lib/rex-rune-theme.sh). Only updates
+# an existing workspace.json so machines without Rex Rune stay untouched.
+rex_rune_workspace="${XDG_CONFIG_HOME:-$HOME/.config}/rex-rune/workspace.json"
+if rex_rune_set_theme "$title" "$theme_mode" "$rex_rune_workspace"; then
+  echo "  ✓ Rex Rune → $title"
+  reload+=("Rex Rune: restart to apply (theme \"$title\")")
+  ((changed++))
+else
+  skipped+=("Rex Rune ($rex_rune_theme_error)")
 fi
 
 # --- Starship (zsh prompt) ---
