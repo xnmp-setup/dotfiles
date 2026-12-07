@@ -266,7 +266,7 @@ PanelWindow {
         height: dock.barHeight
         radius: 24
         color: Qt.alpha(Qt.tint(dock.colors.background, Qt.alpha(dock.colors.surface, 0.5)),
-            dock.theme.light ? 0.32 : 0.2)
+            dock.theme.light ? 0.14 : 0.16)
         border.width: 1
         border.color: dock.theme.light ? Qt.alpha("#000000", 0.08) : Qt.alpha("#ffffff", 0.11)
         visible: slots.count > 0
@@ -287,7 +287,7 @@ PanelWindow {
             y: 1
             width: bar.width - 2 * x
             height: 1
-            color: Qt.alpha("#ffffff", dock.theme.light ? 0.35 : 0.10)
+            color: Qt.alpha("#ffffff", dock.theme.light ? 0.22 : 0.10)
         }
 
         Row {
