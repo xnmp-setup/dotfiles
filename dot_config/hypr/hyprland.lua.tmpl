@@ -545,10 +545,12 @@ local expose = exposes.new(hl, {
     dissolve_lone_groups = group_actions.dissolve_lone_groups,
     untiled = untiled,
     spread = mission_control.spread,
+    hidden_workspace = app_switchers.hidden_workspace,
 })
 
 local app_switcher = app_switchers.new(hl, window_actions, {
     select_target = expose.select_target,
+    dissolve_lone_groups = group_actions.dissolve_lone_groups,
 })
 
 -- GUI windows launched by a terminal become another tab in that terminal's
@@ -749,7 +751,6 @@ hl.bind(mainMod .. " + comma",        hl.dsp.layout("toggleorient"))
 hl.bind(mainMod .. " + slash",        hl.dsp.layout("toggleorient"))
 hl.bind(mainMod .. " + CTRL + comma", hl.dsp.layout("toggleorient"))
 hl.bind(mainMod .. " + CTRL + slash", hl.dsp.layout("toggleorient"))
-hl.bind(mainMod .. " + H",            hl.dsp.layout("toggleorient"))
 hl.bind(mainMod .. " + Y",            hl.dsp.layout("toggleorient"))
 
 -- Native tab-group actions
@@ -949,6 +950,13 @@ hl.bind(mainMod .. " + Q",      hl.dsp.window.close())
 hl.bind("ALT + F4",             hl.dsp.window.close())
 hl.bind("CTRL + Escape",        hl.dsp.window.close())
 hl.bind(mainMod .. " + Escape", hl.dsp.window.close())
+-- Hide the focused window to this workspace's hidden special workspace; F1
+-- (Mission Control) reveals it temporarily and sends it back unless chosen,
+-- and its app-switcher key (F3/F4/F6/F7) also brings it back.
+hl.bind(mainMod .. " + H", function()
+    if expose.is_active() then return end
+    app_switcher.hide_active()
+end)
 hl.bind(mainMod .. " + F",      hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 hl.bind(mainMod .. " + grave",  hl.dsp.focus({ workspace = "previous_per_monitor" }))
 

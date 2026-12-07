@@ -1545,6 +1545,185 @@ do
     check("an untiled workspace with nothing to spread opens nothing", not empty.toggle())
 end
 
+-- Cmd+H hides the focused window to special:app-hidden-<ws>; Mission Control
+-- (F1) temporarily reveals hidden windows and sends unclicked ones back to
+-- hiding (restoring their pre-spread floating boxes first).
+do
+    local ws = { id = 1, name = "1" }
+    local editor = window("hide-editor", "editor", ws, 0)
+    local browser = window("hide-browser", "browser", ws, 1)
+    local notes = window("hide-notes", "obsidian", ws, 2)
+    editor.at, editor.size = { x = 100, y = 100 }, { x = 700, y = 500 }
+    browser.at, browser.size = { x = 300, y = 200 }, { x = 800, y = 600 }
+    notes.at, notes.size = { x = 400, y = 150 }, { x = 600, y = 500 }
+    local spec = { active = browser, windows = { editor, browser, notes }, workspace = ws }
+    local hl, control = fake_runtime(spec)
+    local untiled = untiled_modes.new(hl)
+    local actions = window_actions.new(hl)
+    local switcher = app_switcher.new(hl, actions)
+    local mc = require("mission_control").new(hl, {
+        work_area = function() return { x = 0, y = 0, w = 1920, h = 1080 } end,
+    })
+    local expose = exposes.new(hl, {
+        untiled = untiled,
+        spread = mc.spread,
+        hidden_workspace = app_switcher.hidden_workspace,
+    })
+
+    untiled.toggle()
+    control.set_active(browser)
+
+    check("hide_active hides the focused window", switcher.hide_active())
+    equal("hidden window moves to this workspace's hidden special",
+        browser.workspace.name, "special:app-hidden-1")
+    check("hiding does not show the special workspace", not control.special_shown())
+
+    -- Hidden window appears in F1 Mission Control; clicking another window
+    -- restores its pre-spread box and sends it back to hiding.
+    control.set_active(editor)
+    check("F1 opens Mission Control with the hidden window revealed", expose.toggle())
+    equal("Mission Control brings the hidden window onto the active workspace",
+        browser.workspace.id, 1)
+    check("Mission Control spreads the revealed hidden window",
+        browser.size.x ~= 800 or browser.size.y ~= 600)
+
+    local click = control.binding("mouse:272")
+    spec.cursor = { x = editor.at.x + 10, y = editor.at.y + 10 }
+    click()
+    check("clicking another window finishes Mission Control", not expose.is_active())
+    equal("unclicked hidden window returns to hiding",
+        browser.workspace.name, "special:app-hidden-1")
+    equal("unclicked hidden window restores its pre-spread width before hiding",
+        browser.size.x, 800)
+    equal("unclicked hidden window restores its pre-spread x before hiding",
+        browser.at.x, 300)
+    equal("the clicked visible window gets focus", control.active(), editor)
+
+    -- Clicking empty desktop cancels Mission Control and returns hidden windows.
+    check("F1 reveals the hidden window again", expose.toggle())
+    equal("hidden window is back on workspace 1 during spread", browser.workspace.id, 1)
+    click = control.binding("mouse:272")
+    spec.cursor = { x = 1919, y = 1079 }
+    click()
+    check("clicking empty desktop cancels Mission Control", not expose.is_active())
+    equal("cancelling by background click sends hidden window back to hiding",
+        browser.workspace.name, "special:app-hidden-1")
+
+    -- Pressing F1 again cancels Mission Control and sends hidden windows back.
+    check("F1 reveals the hidden window a third time", expose.toggle())
+    check("pressing F1 again cancels Mission Control", expose.toggle())
+    equal("cancelling with F1 sends hidden window back to hiding",
+        browser.workspace.name, "special:app-hidden-1")
+
+    -- Hide a second window; clicking only one of the two keeps it visible and
+    -- sends the other back to hiding.
+    control.set_active(notes)
+    check("hide_active hides a second window", switcher.hide_active())
+    equal("second hidden window moves to special:app-hidden-1",
+        notes.workspace.name, "special:app-hidden-1")
+    control.set_active(editor)
+    check("F1 reveals both hidden windows", expose.toggle())
+    check("both hidden windows are on workspace 1 during spread",
+        browser.workspace.id == 1 and notes.workspace.id == 1)
+    click = control.binding("mouse:272")
+    spec.cursor = { x = browser.at.x + 10, y = browser.at.y + 10 }
+    click()
+    check("clicking a hidden window finishes Mission Control", not expose.is_active())
+    equal("the clicked hidden window stays on workspace 1", browser.workspace.id, 1)
+    equal("the clicked hidden window restores its original width", browser.size.x, 800)
+    equal("the clicked hidden window gets focus", control.active(), browser)
+    equal("the clicked hidden window is raised to top", control.top(), browser)
+    equal("the unclicked hidden window goes back to hiding",
+        notes.workspace.name, "special:app-hidden-1")
+end
+
+-- Edge cases: cancelling F1 when all windows were hidden; hiding on a tiled
+-- workspace; refusing to hide scratchpad/pinned windows; untabbing on hide.
+do
+    local ws = { id = 2, name = "2" }
+    local solo = window("solo-hidden", "chrome", ws, 0)
+    solo.at, solo.size = { x = 200, y = 200 }, { x = 900, y = 600 }
+    local hl, control = fake_runtime({ active = solo, windows = { solo }, workspace = ws })
+    local untiled = untiled_modes.new(hl)
+    local switcher = app_switcher.new(hl, window_actions.new(hl))
+    local mc = require("mission_control").new(hl, {
+        work_area = function() return { x = 0, y = 0, w = 1920, h = 1080 } end,
+    })
+    local expose = exposes.new(hl, {
+        untiled = untiled,
+        spread = mc.spread,
+        hidden_workspace = app_switcher.hidden_workspace,
+    })
+    untiled.toggle()
+    check("sole window hides cleanly", switcher.hide_active())
+    check("F1 opens even when the only window on the workspace is hidden", expose.toggle())
+    control.set_active(solo)
+    check("F1 again cancels and does not unhide the sole window", expose.toggle())
+    equal("sole window goes back to hiding on cancel",
+        solo.workspace.name, "special:app-hidden-2")
+end
+
+do
+    local ws = { id = 3, name = "3" }
+    local tiled_a = window("tiled-a", "terminal", ws, 0)
+    local tiled_b = window("tiled-b", "chrome", ws, 1)
+    local pad = window("pad", "ghostty", { name = "special:ghostty-drop" }, 2)
+    local pip = window("pip", "firefox", ws, 3)
+    pip.pinned = true
+    local hl, control = fake_runtime({
+        active = tiled_b,
+        windows = { tiled_a, tiled_b, pad, pip },
+        workspace = ws,
+    })
+    local switcher = app_switcher.new(hl, window_actions.new(hl))
+    local expose = exposes.new(hl, {
+        hidden_workspace = app_switcher.hidden_workspace,
+    })
+
+    check("hide_active works on a tiled window", switcher.hide_active())
+    equal("tiled window moves to special:app-hidden-3",
+        tiled_b.workspace.name, "special:app-hidden-3")
+
+    control.set_active(pad)
+    check("hide_active refuses to hide a window on a special workspace", not switcher.hide_active())
+    equal("scratchpad stays on its own special workspace",
+        pad.workspace.name, "special:ghostty-drop")
+
+    control.set_active(pip)
+    check("hide_active refuses to hide a pinned window", not switcher.hide_active())
+    equal("pinned window stays on workspace 3", pip.workspace.id, 3)
+
+    control.set_active(tiled_a)
+    check("F1 opens on a tiled workspace when a hidden window exists", expose.toggle())
+    equal("F1 brings hidden tiled window back to workspace 3", tiled_b.workspace.id, 3)
+    check("selecting the visible tiled window finishes expose", expose.select_target(tiled_a))
+    equal("unselected hidden tiled window goes back to hiding",
+        tiled_b.workspace.name, "special:app-hidden-3")
+
+    check("F1 opens again for the hidden tiled window", expose.toggle())
+    check("selecting the hidden tiled window keeps it visible", expose.select_target(tiled_b))
+    equal("chosen tiled window stays on workspace 3", tiled_b.workspace.id, 3)
+    equal("chosen tiled window gets focus", control.active(), tiled_b)
+end
+
+do
+    local ws = { id = 4, name = "4" }
+    local tab_a = window("tab-a", "terminal", ws, 0)
+    local tab_b = window("tab-b", "chrome", ws, 1)
+    group(tab_a, tab_b)
+    local dissolved = 0
+    local hl = fake_runtime({ active = tab_a, windows = { tab_a, tab_b }, workspace = ws })
+    local switcher = app_switcher.new(hl, window_actions.new(hl), {
+        dissolve_lone_groups = function() dissolved = dissolved + 1 end,
+    })
+
+    check("hide_active hides a tabbed window", switcher.hide_active())
+    equal("tabbed window leaves its group and moves to special:app-hidden-4",
+        tab_a.workspace.name, "special:app-hidden-4")
+    equal("sibling tab stays behind on workspace 4", tab_b.workspace.id, 4)
+    equal("lone group dissolution runs after hiding a tab", dissolved, 1)
+end
+
 do
     local ws = { id = 1 }
     local editor = window("removed-selection", "editor", ws, 0)

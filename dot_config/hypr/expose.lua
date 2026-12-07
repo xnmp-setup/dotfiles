@@ -53,6 +53,7 @@ end
 function M.new(hl, options)
     options = options or {}
     local dissolve_lone_groups = options.dissolve_lone_groups or function() end
+    local hidden_workspace_for = options.hidden_workspace
 
     local exposed
     local armed = false
@@ -63,6 +64,35 @@ function M.new(hl, options)
     -- hl.unbind(key) would also drop every other unmodified bind on the button,
     -- such as window_drag's release observer and the scratchpad click watcher.
     local click_capture
+
+    local function current_workspace()
+        local monitor = hl.get_active_monitor()
+        local workspace = monitor and monitor.active_workspace
+        if workspace and type(workspace.id) == "number" and workspace.id > 0 then
+            return workspace
+        end
+        local active = hl.get_active_workspace()
+        if active and type(active.id) == "number" and active.id > 0 then
+            return active
+        end
+    end
+
+    local function hidden_windows(workspace)
+        if not (hidden_workspace_for and workspace and type(workspace.id) == "number" and workspace.id > 0) then
+            return {}, nil
+        end
+        local name = hidden_workspace_for(workspace.id)
+        if not name then return {}, nil end
+        local result = {}
+        for _, window in ipairs(hl.get_windows() or {}) do
+            if window.mapped and not window.pinned
+                and window.workspace and window.workspace.name == name
+            then
+                result[#result + 1] = window
+            end
+        end
+        return result, name
+    end
 
     local function visible_workspaces()
         local ids = {}
@@ -75,8 +105,8 @@ function M.new(hl, options)
         return ids
     end
 
-    local function window_at_cursor()
-        local pos = hl.get_cursor_pos()
+    local function window_at_cursor(pos)
+        pos = pos or hl.get_cursor_pos()
         if not pos then return nil end
 
         local visible = visible_workspaces()
@@ -133,12 +163,33 @@ function M.new(hl, options)
 
     local function unfold()
         busy = true
+        local workspace = current_workspace()
+        local hidden, hidden_ws = hidden_windows(workspace)
         -- An untiled workspace spreads its floats Mission Control-style when a
         -- spreader is wired in; otherwise it is tiled for the selection.
         local spreading = options.spread and options.untiled and options.untiled.is_active()
-        local resume = not spreading and options.untiled and options.untiled.begin_selection()
         local groups = tabbed_groups()
-        if #groups == 0 and not resume and not spreading then busy = false; return false end
+        local has_untiled = not spreading and options.untiled and options.untiled.is_active()
+        if #groups == 0 and #hidden == 0 and not has_untiled and not spreading then
+            busy = false
+            return false
+        end
+
+        -- Bring hidden windows onto the active workspace before begin_selection
+        -- or spread so they participate in the overview as selectable panes.
+        for _, window in ipairs(hidden) do
+            hl.dispatch(hl.dsp.window.move({
+                workspace = tostring(workspace.id),
+                follow = false,
+                window = window,
+            }))
+        end
+
+        local resume = not spreading and options.untiled and options.untiled.begin_selection()
+        if #groups == 0 and #hidden == 0 and not resume and not spreading then
+            busy = false
+            return false
+        end
 
         for _, group in ipairs(groups) do
             local size = group.anchor.size
@@ -176,9 +227,15 @@ function M.new(hl, options)
         -- After the tab grids, so freed tabs spread as windows of their own.
         local unspread = spreading and options.spread() or nil
         busy = false
-        if spreading and not unspread and #groups == 0 then return false end
+        if spreading and not unspread and #groups == 0 and #hidden == 0 then return false end
 
-        local view = { groups = groups, resume = resume, unspread = unspread }
+        local view = {
+            groups = groups,
+            resume = resume,
+            unspread = unspread,
+            hidden = hidden,
+            hidden_workspace = hidden_ws,
+        }
         exposed, armed = view, false
         hl.timer(function() if exposed == view then armed = true end end, {
             timeout = 120,
@@ -188,11 +245,13 @@ function M.new(hl, options)
         return true
     end
 
-    local function fold(selected)
+    local function fold(selected, fold_options)
         if not exposed then return false end
+        local cancelled = fold_options and fold_options.cancel == true
 
-        selected = selected or hl.get_active_window()
-        local selected_id = window_model.id(selected)
+        local focus_target = selected or hl.get_active_window()
+        local focus_id = focus_target and window_model.id(focus_target)
+        local chosen_id = not cancelled and focus_id or nil
         local view = exposed
         local groups = view.groups
         exposed, armed = nil, false
@@ -201,7 +260,8 @@ function M.new(hl, options)
 
         busy = true
         -- Back to the pre-spread boxes first: folding tabs back relies on the
-        -- grid positions they were unfolded into.
+        -- grid positions they were unfolded into, and re-hiding relies on the
+        -- restored floating box so a hidden window does not keep its spread size.
         if view.unspread then view.unspread() end
         for _, group in ipairs(groups) do
             local merged, raise = 0, 1
@@ -214,7 +274,7 @@ function M.new(hl, options)
                         into_or_create_group = direction,
                     }))
                     merged = merged + 1
-                    if window_model.id(window) == selected_id then
+                    if window_model.id(window) == focus_id then
                         raise = merged + 1
                     end
                 end
@@ -239,10 +299,28 @@ function M.new(hl, options)
 
         dissolve_lone_groups()
         local resumed = view.resume and view.resume()
-        if selected and selected.mapped then
-            hl.dispatch(hl.dsp.focus({ window = selected }))
+
+        -- Any window that was hidden before Mission Control goes back to hiding
+        -- unless it was the one chosen.
+        local rehidden = {}
+        if view.hidden_workspace then
+            for _, window in ipairs(view.hidden or {}) do
+                local id = window_model.id(window)
+                if window.mapped and (chosen_id == nil or id ~= chosen_id) then
+                    rehidden[id] = true
+                    hl.dispatch(hl.dsp.window.move({
+                        workspace = view.hidden_workspace,
+                        follow = false,
+                        window = window,
+                    }))
+                end
+            end
+        end
+
+        if focus_target and focus_target.mapped and not rehidden[focus_id] then
+            hl.dispatch(hl.dsp.focus({ window = focus_target }))
             if resumed or view.unspread then
-                hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = selected }))
+                hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = focus_target }))
             end
         end
         busy = false
@@ -255,15 +333,21 @@ function M.new(hl, options)
 
     expose_click = function()
         if not exposed then return end
-        local window = window_at_cursor()
-        if window then fold(window) end
+        local pos = hl.get_cursor_pos()
+        if not pos then return end
+        local window = window_at_cursor(pos)
+        if window then
+            fold(window)
+        else
+            fold(nil, { cancel = true })
+        end
     end
 
     return {
         is_active = function() return exposed ~= nil end,
         select_target = fold,
         toggle = function()
-            if exposed then return fold() end
+            if exposed then return fold(nil, { cancel = true }) end
             return unfold()
         end,
     }

@@ -301,8 +301,35 @@ function M.new(hl, window_actions, options)
         end
     end
 
+    local function hide_active()
+        local active = hl.get_active_window()
+        local workspace = active and active.workspace
+        if not (active and active.mapped and not active.pinned
+            and workspace and type(workspace.id) == "number" and workspace.id > 0)
+        then
+            return false
+        end
+
+        local tabbed = active.group and (active.group.size or 0) > 1
+        if tabbed then
+            hl.dispatch(hl.dsp.window.move({ out_of_group = true, window = active }))
+        end
+        -- Hyprland's Lua window.move ignores `silent`; only `follow = false`
+        -- keeps the view where it is.
+        hl.dispatch(hl.dsp.window.move({
+            workspace = M.hidden_workspace(workspace.id),
+            follow = false,
+            window = active,
+        }))
+        if tabbed and options.dissolve_lone_groups then
+            options.dissolve_lone_groups()
+        end
+        return true
+    end
+
     return {
         toggle = toggle,
+        hide_active = hide_active,
         consume_managed_launch = function(window)
             local id = window_model.id(window)
             if not id then return false end
