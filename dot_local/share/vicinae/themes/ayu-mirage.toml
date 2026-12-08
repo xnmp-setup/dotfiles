@@ -1,0 +1,32 @@
+# Ayu Mirage
+# Deep blue-grey with warm gold accents
+
+[meta]
+version = 1
+name = "Ayu Mirage"
+description = "Deep blue-grey with warm gold accents"
+variant = "dark"
+
+[colors.core]
+background = "#1f2430"
+foreground = "#cbccc6"
+secondary_background = "#232834"
+border = "#34455a"
+accent = "#ffcc66"
+
+[colors.accents]
+blue = "#73d0ff"
+green = "#d5ff80"
+magenta = "#dfbfff"
+orange = "#ffd173"
+purple = "#dfbfff"
+red = "#f28779"
+yellow = "#ffd173"
+cyan = "#95e6cb"
+
+[colors.list.item.selection]
+background = { name = "#34455a", opacity = 0.55 }
+secondary_background = "#34455a"
+
+[colors.list.item.hover]
+background = { name = "#34455a", opacity = 0.35 }
