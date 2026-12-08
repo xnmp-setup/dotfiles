@@ -170,7 +170,8 @@ jq -e '
     {name: "Sakura", appearance: "dark"},
     {name: "Sunset", appearance: "dark"},
     {name: "Everforest Light Medium", appearance: "light"},
-    {name: "Aurora", appearance: "dark"}
+    {name: "Aurora", appearance: "dark"},
+    {name: "Selenized Light", appearance: "light"}
   ]
 ' "$repo_root/dot_config/zed/themes/omarchy-extra.json" >/dev/null \
   || fail "Omarchy Zed theme family is incomplete or has an invalid mode"

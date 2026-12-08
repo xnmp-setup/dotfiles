@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Selenized Light",
+  "version": "1.0.0",
+  "description": "Warm cream Selenized Light palette with crisp slate ink",
+  "theme": {
+    "colors": {
+      "frame": [228, 219, 196],
+      "frame_inactive": [236, 227, 204],
+      "frame_incognito": [213, 205, 182],
+      "frame_incognito_inactive": [196, 189, 168],
+      "toolbar": [251, 243, 219, 0.98],
+      "background_tab": [236, 227, 204, 0.96],
+      "tab_text": [58, 77, 83],
+      "tab_background_text": [111, 127, 131],
+      "bookmark_text": [83, 103, 109],
+      "ntp_background": [251, 243, 219],
+      "ntp_text": [83, 103, 109],
+      "ntp_link": [0, 114, 212],
+      "ntp_header": [213, 205, 182],
+      "omnibox_background": [236, 227, 204],
+      "omnibox_text": [58, 77, 83],
+      "toolbar_button_icon": [111, 127, 131],
+      "button_background": [0, 114, 212]
+    },
+    "tints": {
+      "buttons": [-1, -1, -1],
+      "frame_incognito": [-1, 0.05, 0.75],
+      "frame_incognito_inactive": [-1, 0.05, 0.7]
+    },
+    "properties": {
+      "ntp_background_alignment": "center",
+      "ntp_background_repeat": "no-repeat"
+    }
+  }
+}

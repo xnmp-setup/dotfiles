@@ -31,6 +31,7 @@ declare -A theme_wallpapers=(
   [mint-light]="luca-micheli-r9RW20TrQ0Y-unsplash.jpg"
   [aurora]="starlit-canyon-outpaint-flare-3440x1440.png"
   [everforest-light-medium]="golden-meadow-sunset.png"
+  [selenized-light]="golden-meadow-sunset-3840x2160.png"
 )
 
 # Display-name exceptions that cannot be recovered from simple title casing.
@@ -60,6 +61,7 @@ declare -A locally_managed_desktop_themes=(
   [mint-light]=1
   [aurora]=1
   [everforest-light-medium]=1
+  [selenized-light]=1
   [sunset]=1
 )
 

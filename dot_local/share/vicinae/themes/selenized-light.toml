@@ -1,0 +1,32 @@
+# Selenized Light
+# Perceptually uniform, higher-contrast Solarized Light (jan-warchol/selenized)
+
+[meta]
+version = 1
+name = "Selenized Light"
+description = "Warm cream Selenized Light palette with crisp slate ink"
+variant = "light"
+
+[colors.core]
+background = "#fbf3db"
+foreground = "#53676d"
+secondary_background = "#ece3cc"
+border = "#d5cdb6"
+accent = "#0072d4"
+
+[colors.accents]
+blue = "#0072d4"
+green = "#489100"
+magenta = "#ca4898"
+orange = "#c25d1e"
+purple = "#8762c6"
+red = "#d2212d"
+yellow = "#ad8900"
+cyan = "#009c8f"
+
+[colors.list.item.selection]
+background = { name = "#d5cdb6", opacity = 0.85 }
+secondary_background = "#ece3cc"
+
+[colors.list.item.hover]
+background = { name = "#d5cdb6", opacity = 0.45 }
