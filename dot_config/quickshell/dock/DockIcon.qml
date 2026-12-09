@@ -114,18 +114,23 @@ Item {
         }
     }
 
-    // Running indicator: a dot per running app, a glowing accent pill for the
-    // focused one.
+    // Running indicator: a pill per running app, widening into a glowing accent
+    // pill for the focused one. The bar is translucent glass over whatever
+    // wallpaper sits behind it, so the inactive pill uses a bright fill with a
+    // dark contrast shadow instead of `colors.text` (which vanishes on dark
+    // wallpapers under light themes).
     Rectangle {
         id: indicator
+
+        readonly property bool focused: Boolean(icon.info && icon.info.focused)
 
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         height: 4
         radius: 2
-        width: icon.info && icon.info.focused ? 14 : (icon.windowCount > 0 ? 4 : 0)
+        width: focused ? 14 : (icon.windowCount > 0 ? 6 : 0)
         opacity: width > 0 ? 1 : 0
-        color: icon.info && icon.info.focused ? icon.colors.accent : Qt.alpha(icon.colors.text, 0.78)
+        color: focused ? icon.colors.accent : Qt.alpha("#ffffff", 0.92)
 
         Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 200 } }
@@ -135,11 +140,18 @@ Item {
     RectangularShadow {
         anchors.fill: indicator
         z: -1
-        visible: icon.info && icon.info.focused
-        radius: 2
-        blur: 8
-        spread: 0
-        color: Qt.alpha(icon.colors.accent, 0.75)
+        visible: indicator.width > 0 && indicator.opacity > 0
+        opacity: indicator.opacity
+        radius: indicator.radius
+        blur: indicator.focused ? 8 : 4
+        spread: indicator.focused ? 0 : 1
+        color: indicator.focused
+            ? Qt.alpha(icon.colors.accent, 0.75)
+            : Qt.alpha("#000000", 0.6)
+
+        Behavior on blur { NumberAnimation { duration: 200 } }
+        Behavior on spread { NumberAnimation { duration: 200 } }
+        Behavior on color { ColorAnimation { duration: 200 } }
     }
 
     SequentialAnimation {
