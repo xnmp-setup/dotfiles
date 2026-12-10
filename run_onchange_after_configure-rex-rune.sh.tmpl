@@ -1,0 +1,62 @@
+#!/bin/sh
+# Keep Rex Rune's close confirmation preference in chezmoi while preserving
+# the workspace data Rex Rune owns (hosts, sessions, themes and other settings).
+# chezmoi hashes this rendered script, so changes here rerun the policy once.
+# Policy: interface.close_confirm = "never"
+set -eu
+
+config_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/rex-rune
+workspace="$config_dir/workspace.json"
+[ -f "$workspace" ] || exit 0
+command -v python3 >/dev/null 2>&1 || exit 0
+
+python3 - "$workspace" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+lock_fd = None
+temporary = None
+try:
+    if fcntl is not None:
+        lock_fd = open(path + ".lock", "a+")
+        fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
+
+    with open(path, encoding="utf-8") as source:
+        data = json.load(source)
+    if not isinstance(data, dict):
+        raise ValueError("workspace.json is not a JSON object")
+
+    interface = data.get("interface")
+    if not isinstance(interface, dict):
+        interface = {}
+    if interface.get("close_confirm") == "never":
+        raise SystemExit(0)
+    interface["close_confirm"] = "never"
+    data["interface"] = interface
+
+    directory = os.path.dirname(path)
+    fd, temporary = tempfile.mkstemp(prefix=".workspace.", dir=directory)
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        json.dump(data, target, indent=2, ensure_ascii=False)
+        target.write("\n")
+    os.chmod(temporary, os.stat(path).st_mode & 0o7777)
+    os.replace(temporary, path)
+except (OSError, ValueError, json.JSONDecodeError) as error:
+    print(f"Rex Rune preference not updated: {error}", file=sys.stderr)
+    raise SystemExit(1)
+finally:
+    if temporary and os.path.exists(temporary):
+        os.unlink(temporary)
+    if lock_fd is not None:
+        if fcntl is not None:
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+        lock_fd.close()
+PY
