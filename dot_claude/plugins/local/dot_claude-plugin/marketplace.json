@@ -29,17 +29,6 @@
       }
     },
     {
-      "name": "gh-issues",
-      "description": "GitHub Issues workflow enforcement hooks and session instructions",
-      "version": "1.0.0",
-      "author": {
-        "name": "chong"
-      },
-      "source": "./gh-issues",
-      "category": "workflow",
-      "strict": false
-    },
-    {
       "name": "msg-jump",
       "description": "Fullscreen TUI: ctrl+up/ctrl+down jump to the previous/next prompt you sent",
       "version": "0.1.0",
