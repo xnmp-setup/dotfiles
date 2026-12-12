@@ -7,6 +7,7 @@ local app_switcher   = require("app_switcher")
 local display_mirrors = require("display_mirror")
 local exposes        = require("expose")
 local focus_dims     = require("focus_dim")
+local gap_steps      = require("gaps")
 local group_actions  = require("group_actions")
 local host_capabilities = require("host_capabilities")
 local nightlights     = require("nightlight")
@@ -3404,6 +3405,63 @@ do
     control.run_timer(80)
     check("a claimed launch's timeout passes silently",
         control.run_timer(15000) and #control.executions == 1)
+end
+
+--------------------------------------------------------------------------------
+-- Tiling gaps (Super+Alt+=/-)
+--------------------------------------------------------------------------------
+
+do
+    local base = { gaps_in = 5, gaps_out = 10 }
+    -- Hyprland reports gaps_in as a per-side table; the runtime here keeps the
+    -- last value written and reports it back the same way.
+    local function gap_runtime(initial, failing)
+        local current = initial
+        local hl = {
+            config = function(value)
+                current = { top = value.general.gaps_in, right = value.general.gaps_in,
+                    bottom = value.general.gaps_in, left = value.general.gaps_in,
+                    out = value.general.gaps_out }
+            end,
+            get_config = function(key)
+                if failing then error("no such option " .. key) end
+                return current
+            end,
+        }
+        return hl, function() return current end
+    end
+
+    local hl, current = gap_runtime({ top = 5, right = 5, bottom = 5, left = 5 })
+    local g = gap_steps.new(hl, base)
+    check("widening from the config's gaps succeeds", g.widen())
+    equal("widening steps gaps_in by the base", current().top, 10)
+    equal("widening keeps the outer gap in proportion", current().out, 20)
+    g.narrow(); g.narrow()
+    equal("narrowing reaches no gaps at all", current().top, 0)
+    equal("no outer gap either", current().out, 0)
+    check("narrowing past zero is refused", not g.narrow())
+    equal("and leaves the gaps at zero", current().top, 0)
+
+    for _ = 1, gap_steps.MAX_LEVEL + 3 do g.widen() end
+    equal("widening stops at the maximum", current().top, base.gaps_in * gap_steps.MAX_LEVEL)
+    check("widening past the maximum is refused", not g.widen())
+
+    -- A value set by hand (hyprctl) snaps to the nearest step.
+    hl, current = gap_runtime(7)
+    g = gap_steps.new(hl, base)
+    g.widen()
+    equal("an off-step bare-number gap snaps to the nearest step first", current().top, 10)
+
+    hl, current = gap_runtime(nil, true)
+    g = gap_steps.new(hl, base)
+    check("an unreadable gap option still widens", g.widen())
+    equal("from the configured base", current().top, 10)
+
+    equal("malformed reported gaps count as none",
+        gap_steps.level_of({ top = "wide" }, 5), 0)
+    equal("an absurdly large gap clamps to the maximum level",
+        gap_steps.level_of(1e9, 5), gap_steps.MAX_LEVEL)
+    equal("a zero base cannot divide", gap_steps.level_of(10, 0), 1)
 end
 
 io.write(("%d checks, %d failures\n"):format(checks, failures))

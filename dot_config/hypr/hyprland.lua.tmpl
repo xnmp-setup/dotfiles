@@ -183,10 +183,13 @@ end
 ---- LOOK AND FEEL ----
 -----------------------
 
+-- Base tiling gaps. Super+Alt+=/- step them in multiples of these (gaps.lua).
+local GAPS = { gaps_in = 5, gaps_out = 10 }
+
 hl.config({
     general = {
-        gaps_in     = 5,
-        gaps_out    = 10,
+        gaps_in     = GAPS.gaps_in,
+        gaps_out    = GAPS.gaps_out,
         border_size = theme.colors.focus_border_size or 2,
 
         -- Accent gradient from the active theme (see theme.lua).
@@ -956,6 +959,11 @@ hl.bind(mainMod .. " + CTRL + SHIFT + up",    resize.resize_tile(0, -50), { repe
 
 hl.bind(mainMod .. " + CTRL + equal", resize.accelerated(1),  { repeating = true })
 hl.bind(mainMod .. " + CTRL + minus", resize.accelerated(-1), { repeating = true })
+
+-- Widen or narrow the gaps between tiled windows (more or less wallpaper).
+local gaps = require("gaps").new(hl, GAPS)
+hl.bind(mainMod .. " + ALT + equal", gaps.widen,  { repeating = true })
+hl.bind(mainMod .. " + ALT + minus", gaps.narrow, { repeating = true })
 
 -- Window State
 hl.bind(mainMod .. " + Q",      hl.dsp.window.close())
