@@ -13,6 +13,24 @@
 -- so both scripts failed on their first line. In here a window handle is just a
 -- value, focus is an event, and the /tmp files have nothing left to carry.
 
+-- How long a launch counts as in flight. Long enough for a cold Chrome start.
+local LAUNCH_TIMEOUT_MS = 15000
+
+-- Exec rule tag marking the window a pad's own launch produced. Hyprland applies
+-- exec rules by tracing the launched PID, so only that window carries it.
+local function launch_tag(name)
+    return "scratchpad-" .. name
+end
+
+-- Hyprland reports a rule-set tag with a trailing "*" (dynamic tag).
+local function has_tag(w, tag)
+    if type(w.tags) ~= "table" then return false end
+    for _, value in ipairs(w.tags) do
+        if tostring(value):gsub("%*$", "") == tag then return true end
+    end
+    return false
+end
+
 local function new(hl, window_actions)
     local M = {}
 
@@ -20,8 +38,10 @@ local function new(hl, window_actions)
     local pads = {}
     -- name -> address of the window claimed for it
     local live = {}
-    -- class -> name, while a launch is in flight and its window has yet to appear
-    local pending = {}
+    -- name -> token, while a launch is in flight and its window has yet to appear.
+    -- Expires after LAUNCH_TIMEOUT_MS so a launch that never produced a window
+    -- cannot leave a class claim armed for whatever opens next, hours later.
+    local launching = {}
     -- name -> true once the summoned window has actually held focus.
     --
     -- Autohide cannot simply be "this is not the active window": between unparking a
@@ -395,7 +415,9 @@ local function new(hl, window_actions)
     --- happens to dismiss it. Leave it off for apps whose popups (menus, autofill)
     --- can extend past the window's edge: a click on one would dismiss the pad.
     --- @param name string   also the special workspace it is parked in
-    --- @param spec table    { class, cmd, w, h, max_w?, max_h?, anchor?, gap?, monitor?, respect_reserved?, isolate?, dismiss_on_click_outside? }
+    --- `handoff` marks a command that passes the launch to an already-running
+    --- instance, so its window cannot be traced to the launch; see claim().
+    --- @param spec table    { class, cmd, w, h, max_w?, max_h?, anchor?, gap?, monitor?, respect_reserved?, isolate?, handoff?, dismiss_on_click_outside? }
     function M.define(name, spec)
         pads[name] = spec
         if spec.dismiss_on_click_outside then M.watch_outside_clicks() end
@@ -432,16 +454,28 @@ local function new(hl, window_actions)
     -- Deliberately not gated on `mapped`: what makes a window a stray is where it
     -- sits, not how far along its map is, and a window still settling is exactly the
     -- one that most needs ejecting before the pad is summoned over it.
-    local function isolated_stray(w)
+    --
+    -- Hyprland maps every new window onto the focused monitor's shown special
+    -- workspace, so an app launched a moment before a pad was summoned lands in
+    -- the pad and would vanish with its dismissal. An isolated pad ejects
+    -- everything. Any other pad keeps windows from its own process -- popups and
+    -- dialogs it opened, which belong with it -- and ejects the rest; a window
+    -- whose process cannot be told apart stays, as it did before.
+    local function stray_of(w)
         if not w or claimed(w.address) then return nil end
 
         local name = declared_workspace_name(w)
         local pad = name and pads[name]
-        return pad and pad.isolate and name or nil
+        if not pad then return nil end
+        if pad.isolate then return name end
+
+        local owner = window_for(name)
+        if owner and owner.pid and w.pid and owner.pid ~= w.pid then return name end
+        return nil
     end
 
     local function redirect_foreign_window(w)
-        local name = isolated_stray(w)
+        local name = stray_of(w)
         if name then move_out(w, name, true) end
     end
 
@@ -450,11 +484,10 @@ local function new(hl, window_actions)
     -- host workspace was known -- are still sitting there. Summoning the pad would
     -- reveal them stacked on top of it, so they leave first.
     local function evict_strays(name)
-        local pad = pads[name]
-        if not (pad and pad.isolate) then return end
+        if not pads[name] then return end
 
         for _, w in ipairs(hl.get_windows() or {}) do
-            if isolated_stray(w) == name then move_out(w, name, false) end
+            if stray_of(w) == name then move_out(w, name, false) end
         end
     end
 
@@ -495,10 +528,26 @@ local function new(hl, window_actions)
             -- Nothing to toggle yet. Rules do the floating and sizing so the window
             -- never flashes tiled at its natural size first — in resolved pixels,
             -- since an exec rule cannot express a share of a monitor.
+            -- A second press while the first launch is still starting would
+            -- launch a second window, and only one of them can be the pad.
+            if launching[name] then return end
             local box = layout(pad)
             remember_return(name)
-            pending[pad.class] = name
+            local token = {}
+            launching[name] = token
+            hl.timer(function()
+                if launching[name] ~= token then return end
+                launching[name] = nil
+                -- Nothing was recognised as this launch's window. Say so: if the
+                -- command stops starting a fresh process (a wrapper, single-
+                -- instance activation), the tag never arrives and every press
+                -- would otherwise leave an orphan window without a word.
+                hl.exec_cmd(("command -v notify-send >/dev/null && notify-send "
+                    .. "'Scratchpad %s' 'Its launch produced no window it could recognise.'")
+                    :format(name))
+            end, { timeout = LAUNCH_TIMEOUT_MS, type = "oneshot" })
             hl.dispatch(hl.dsp.exec_cmd(pad.cmd, {
+                tag = launch_tag(name),
                 float = true,
                 size = box and { box.w, box.h } or nil,
             }))
@@ -515,15 +564,29 @@ local function new(hl, window_actions)
     -- Events
     --------------------------------------------------------------------------------
 
-    -- Claim a launched window. Both events matter: Electron and Chromium windows map
-    -- with a placeholder class and are renamed a frame later, so window.open alone
-    -- would miss them and window.class alone would miss everything else.
+    -- Claim a launched window.
+    --
+    -- By default only the window carrying the launch's exec-rule tag: class alone
+    -- would hand the pad to any same-class window that maps first, such as a
+    -- terminal opened a moment before F9. A `handoff` pad's command passes the
+    -- request to an already-running instance (Chrome, single-instance Electron),
+    -- so Hyprland cannot trace it and no tag arrives; those fall back to class,
+    -- but only while their own launch is in flight.
+    --
+    -- Both events matter: Electron and Chromium windows map with a placeholder
+    -- class and are renamed a frame later, so window.open alone would miss them
+    -- and window.class alone would miss everything else.
     local function claim(w)
-        if not (w and w.class) then return end
-        local name = pending[w.class]
-        if not name or claimed(w.address) then return end
-        pending[w.class] = nil
-        adopt(name, w)
+        if not w or claimed(w.address) then return end
+        for name, pad in pairs(pads) do
+            local ours = has_tag(w, launch_tag(name))
+                or (pad.handoff and launching[name] and w.class == pad.class)
+            if ours and not window_for(name) then
+                launching[name] = nil
+                adopt(name, w)
+                return
+            end
+        end
     end
 
     hl.on("window.open", function(w)

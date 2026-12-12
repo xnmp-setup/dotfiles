@@ -16,6 +16,10 @@ function M.new(hl, window_actions, options)
     local workspace = options.workspace or "spotlight"
     local default_dim = options.default_dim or 0.4
     local spotlit
+    -- Home workspace of the latest spotlit window, kept after hiding: a window
+    -- that mapped onto the spotlight just before focus moved off it still needs
+    -- somewhere to go once the spotlight is gone.
+    local last_home
 
     local function is_visible()
         for _, monitor in ipairs(hl.get_monitors() or {}) do
@@ -43,7 +47,7 @@ function M.new(hl, window_actions, options)
                 end
                 hl.dispatch(hl.dsp.window.move({
                     workspace = tostring(held.home),
-                    silent = true,
+                    follow = false,
                     window = window,
                 }))
                 if held.floated then
@@ -100,6 +104,7 @@ function M.new(hl, window_actions, options)
             geometry = { at = window.at, size = window.size }
         end
 
+        last_home = home
         spotlit = {
             address = window.address,
             home = home,
@@ -114,7 +119,7 @@ function M.new(hl, window_actions, options)
         })
         hl.dispatch(hl.dsp.window.move({
             workspace = "special:" .. workspace,
-            silent = true,
+            follow = false,
             window = window,
         }))
         hl.dispatch(hl.dsp.workspace.toggle_special(workspace))
@@ -144,9 +149,47 @@ function M.new(hl, window_actions, options)
         })
     end
 
+    local function visible_workspace_id()
+        local monitor = hl.get_active_monitor()
+        local shown = monitor and monitor.active_workspace
+        return shown and shown.id
+    end
+
     hl.on("window.open", function(window)
-        if window and window.class == (options.auto_class or "imv") then
+        if not window then return end
+        if window.class == (options.auto_class or "imv") then
             show(window, { tile_on_hide = true })
+            return
+        end
+
+        -- Hyprland maps a new window onto the focused monitor's shown special
+        -- workspace, so an app launched a moment before the spotlight came up
+        -- lands in it, and would vanish when the spotlight hides. Send it to
+        -- the workspace underneath; it is what the user just opened, so focus
+        -- follows (which also closes the spotlight's workspace). This includes
+        -- the spotlit app's own dialogs: one would take focus, which ends the
+        -- spotlight, and left on its workspace it would be stranded unseen.
+        if spotlit and spotlit.address == window.address then return end
+        -- Another module's window (a scratchpad adopting its launch) is placed
+        -- by that module; moving it here as well would only flicker.
+        if options.owned_elsewhere and options.owned_elsewhere(window) then return end
+        -- Re-read where it is now: an earlier window.open handler (the
+        -- launcher's) may already have moved it off the spotlight.
+        local current
+        for _, candidate in ipairs(hl.get_windows() or {}) do
+            if candidate.address == window.address then current = candidate end
+        end
+        local landed = current and current.workspace and current.workspace.name
+        if landed ~= "special:" .. workspace then return end
+
+        local destination = (spotlit and spotlit.home) or last_home
+            or visible_workspace_id()
+        if destination and destination > 0 then
+            hl.dispatch(hl.dsp.window.move({
+                workspace = tostring(destination),
+                follow = true,
+                window = window,
+            }))
         end
     end)
 

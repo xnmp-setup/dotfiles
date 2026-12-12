@@ -834,11 +834,13 @@ scratchpad.define("chrome-drop", {
     class = "google-chrome",
     cmd   = "google-chrome-stable --new-window",
     w     = 1800, h = 1100,
+    handoff = true, -- --new-window is passed to a running Chrome
 })
 scratchpad.define("ytmusic", {
     class = "YouTube Music Desktop App",
     cmd   = "youtube-music-desktop-app",
     w     = 1400, h = 900,
+    handoff = true, -- single-instance Electron app
 })
 -- Drops from the top of the primary display (the monitor assigned to workspace 1).
 scratchpad.define("ghostty-drop", {
@@ -932,7 +934,9 @@ hl.on("window.close", function(w)
 end)
 
 
-local spotlight = spotlights.new(hl, window_actions)
+local spotlight = spotlights.new(hl, window_actions, {
+    owned_elsewhere = scratchpad.is_scratchpad,
+})
 hl.bind(mainMod .. " + CTRL + end", spotlight.toggle)
 
 -- Focus mode: dim everything but the focused window until it loses focus.

@@ -232,9 +232,11 @@ local function fake_runtime(spec)
         target.group = nil
     end
 
+    local last_exec
     function hl.dispatch(value)
         dispatches[#dispatches + 1] = value
         local args = value.args or {}
+        if value.kind == "exec" then last_exec = value end
 
         if value.kind == "focus" then
             if args.monitor then
@@ -338,6 +340,14 @@ local function fake_runtime(spec)
             end
         end,
         set_active_monitor = focus_monitor,
+        -- Hyprland traces a dispatched exec's PID and applies its rules to the
+        -- window that process maps, reporting a rule-set tag with a trailing "*".
+        -- A launch handed off to an already-running instance gets none of this.
+        launched = function(target)
+            local rules = last_exec and last_exec.rules
+            if rules and rules.tag then target.tags = { rules.tag .. "*" } end
+            return target
+        end,
         -- Hyprland's mapWindow for a window the test launched. It opens on the
         -- focused monitor's shown special workspace, else its active workspace,
         -- and takes focus. With group:auto_group (on by default, and unset in
@@ -2116,8 +2126,32 @@ do
 
     control.emit("window.open", image)
     check("configured image class spotlights on open", spotlight.is_active())
+    check("an auto-spotlit image is shown", control.special_shown())
     spotlight.hide()
-    check("pre-floated windows remain floating after spotlight", image.floating)
+    -- imv is floated by window rules before spotlight sees it; hiding must tile
+    -- it rather than restore that rule-made float (tile_on_hide).
+    check("an auto-spotlit image re-tiles when hidden", not image.floating)
+    equal("an auto-spotlit image returns home", image.workspace.id, 1)
+end
+
+do
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    editor.floating = true
+    editor.at = { x = 20, y = 30 }
+    editor.size = { x = 640, y = 480 }
+    local hl, control = fake_runtime({
+        active = editor,
+        windows = { editor },
+        workspace = ws,
+    })
+    local spotlight = spotlights.new(hl, window_actions.new(hl))
+
+    check("spotlight shows an active floating window", spotlight.toggle())
+    check("spotlight opens its special workspace for a float", control.special_shown())
+    check("spotlight toggles a float home", spotlight.toggle())
+    check("pre-floated windows remain floating after spotlight", editor.floating)
+    check("spotlight closes its special workspace on hide", not control.special_shown())
 
     local restored_size, restored_position
     for _, dispatch in ipairs(control.dispatches) do
@@ -2446,7 +2480,7 @@ do
     local ws = { id = 1, name = "1" }
     local hl, control = fake_runtime({ windows = {}, workspace = ws })
     local scratchpad = scratchpads.new(hl, window_actions.new(hl))
-    scratchpad.define("chrome-drop", { class = "google-chrome", cmd = "chrome", w = 1, h = 1 })
+    scratchpad.define("chrome-drop", { class = "google-chrome", cmd = "chrome", w = 1, h = 1, handoff = true })
     check("pads that do not opt in leave the left button alone",
         control.binding("mouse:272") == nil)
 end
@@ -2642,6 +2676,7 @@ do
     })
     local scratchpad = scratchpads.new(hl, window_actions.new(hl))
     scratchpad.define("chrome-drop", {
+        handoff = true,
         class = "google-chrome",
         cmd = "google-chrome-stable --new-window",
         w = 1800,
@@ -2705,6 +2740,7 @@ do
     })
     local scratchpad = scratchpads.new(hl, window_actions.new(hl))
     scratchpad.define("chrome-drop", {
+        handoff = true,
         class = "google-chrome",
         cmd = "google-chrome-stable --new-window",
         w = 1800,
@@ -2948,6 +2984,7 @@ do
     })
     local scratchpad = scratchpads.new(hl, window_actions.new(hl))
     scratchpad.define("chrome-drop", {
+        handoff = true,
         class = "google-chrome",
         cmd = "google-chrome-stable",
         w = 1800, h = 1100,
@@ -3046,6 +3083,7 @@ do
 
     local scratchpad = scratchpads.new(hl, window_actions.new(hl))
     scratchpad.define("chrome-drop", {
+        handoff = true,
         class = "google-chrome",
         cmd = "google-chrome-stable --new-window",
         w = 1800, h = 1100,
@@ -3163,7 +3201,7 @@ do
     })
 
     scratchpad.toggle("ghostty-drop")
-    local terminal = window("terminal", "com.mitchellh.ghostty")
+    local terminal = control.launched(window("terminal", "com.mitchellh.ghostty"))
     terminal.floating = true
     control.map_window(terminal)
     control.emit("window.open", terminal)
@@ -3174,6 +3212,198 @@ do
     equal("a launched pad does not come up on the monitor it last lived on",
         secondary.active_special_workspace, nil)
     equal("a launched pad has focus", control.active(), terminal)
+end
+
+--------------------------------------------------------------------------------
+-- Late-mapping windows: an app launched before a pad or the spotlight came up,
+-- or a pad launch racing an ordinary window of the same class
+--------------------------------------------------------------------------------
+
+local function launches(control)
+    local count = 0
+    for _, dispatch in ipairs(control.dispatches) do
+        if dispatch.kind == "exec" then count = count + 1 end
+    end
+    return count
+end
+
+-- Super+Return's terminal (handed to the running Ghostty, so untagged) maps
+-- after F9 has started launching the drop-down.
+do
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    local hl, control = fake_runtime({ active = editor, windows = { editor }, workspace = ws })
+    local scratchpad = scratchpads.new(hl, window_actions.new(hl))
+    scratchpad.define("ghostty-drop", {
+        class = "com.mitchellh.ghostty", cmd = "ghostty", w = 1600, h = 1000, isolate = true,
+    })
+
+    scratchpad.toggle("ghostty-drop")
+    local terminal = window("terminal", "com.mitchellh.ghostty", ws, 1)
+    control.map_window(terminal)
+    control.emit("window.open", terminal)
+    control.run_timer(80)
+    check("a same-class window opening during a pad launch is not adopted",
+        not scratchpad.is_scratchpad(terminal))
+    equal("that window stays on its workspace", terminal.workspace.id, 1)
+
+    scratchpad.toggle("ghostty-drop")
+    equal("pressing again while the launch is in flight launches nothing more",
+        launches(control), 1)
+
+    -- Slower than the in-flight window: the tag still identifies it.
+    control.run_timer(15000)
+    local pad = control.launched(window("pad", "com.mitchellh.ghostty", ws, 2))
+    pad.floating = true
+    control.map_window(pad)
+    control.emit("window.open", pad)
+    control.run_timer(80)
+    check("the launch's own window becomes the pad, however late",
+        scratchpad.is_scratchpad(pad))
+    check("the late pad is summoned", control.special_shown())
+end
+
+-- A handoff pad claims by class, but only while its own launch is in flight.
+do
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    local hl, control = fake_runtime({ active = editor, windows = { editor }, workspace = ws })
+    local scratchpad = scratchpads.new(hl, window_actions.new(hl))
+    scratchpad.define("chrome-drop", {
+        class = "google-chrome", cmd = "chrome", w = 1800, h = 1100, handoff = true,
+    })
+
+    scratchpad.toggle("chrome-drop")
+    check("the launch timeout is armed", control.run_timer(15000))
+    local later = window("later", "google-chrome", ws, 1)
+    control.map_window(later)
+    control.emit("window.open", later)
+    control.run_timer(80)
+    check("a launch that never produced a window does not hijack a later one",
+        not scratchpad.is_scratchpad(later))
+
+    scratchpad.toggle("chrome-drop")
+    equal("after the timeout the key launches again", launches(control), 2)
+    local pad = window("pad", "google-chrome", ws, 2)
+    control.map_window(pad)
+    control.emit("window.open", pad)
+    control.run_timer(80)
+    check("a handoff window arriving in flight is claimed by class",
+        scratchpad.is_scratchpad(pad))
+end
+
+-- An app launched a moment before F8 maps onto the shown, non-isolated pad.
+do
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    local special = { name = "special:chrome-drop" }
+    local pad = window("pad", "google-chrome", special, 1)
+    pad.floating = true
+    pad.pid = 100
+    local hl, control = fake_runtime({ active = editor, windows = { editor, pad }, workspace = ws })
+    local scratchpad = scratchpads.new(hl, window_actions.new(hl))
+    scratchpad.define("chrome-drop", {
+        class = "google-chrome", cmd = "chrome", w = 1800, h = 1100, handoff = true,
+    })
+    scratchpad.toggle("chrome-drop")
+
+    local popup = window("popup", "google-chrome", ws, 2)
+    popup.pid = 100
+    control.map_window(popup)
+    control.emit("window.open", popup)
+    equal("a popup from the pad's own process stays with the pad",
+        popup.workspace.name, "special:chrome-drop")
+
+    local slow = window("slow", "obsidian", ws, 3)
+    slow.pid = 200
+    control.map_window(slow)
+    control.emit("window.open", slow)
+    equal("another process's window is sent to the workspace underneath",
+        slow.workspace.id, 1)
+    equal("focus follows the app the user launched", control.active(), slow)
+    check("which closes the pad rather than hiding the app",
+        not control.special_shown())
+end
+
+-- An app launched a moment before the spotlight maps onto it.
+for _, order in ipairs({ "open-first", "focus-first" }) do
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    editor.floating = false
+    local hl, control = fake_runtime({ active = editor, windows = { editor }, workspace = ws })
+    local spotlight = spotlights.new(hl, window_actions.new(hl))
+    spotlight.toggle()
+
+    local slow = window("slow", "obsidian", ws, 1)
+    control.map_window(slow)
+    if order == "open-first" then
+        control.emit("window.open", slow)
+        control.emit("window.active")
+    else
+        control.emit("window.active")
+        control.emit("window.open", slow)
+    end
+    equal(order .. ": a window landing on the spotlight goes to its home workspace",
+        slow.workspace.id, 1)
+    equal(order .. ": it keeps focus", control.active(), slow)
+    check(order .. ": the spotlight is gone", not spotlight.is_active())
+    check(order .. ": nothing is left shown over the workspace",
+        not control.special_shown())
+    equal(order .. ": the spotlit window is home too", editor.workspace.id, 1)
+end
+
+-- What the spotlight leaves alone among windows that land on it.
+do
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    editor.floating = false
+    local pad = window("pad", "google-chrome", ws, 1)
+    local hl, control = fake_runtime({ active = editor, windows = { editor }, workspace = ws })
+    local spotlight = spotlights.new(hl, window_actions.new(hl), {
+        owned_elsewhere = function(w) return w == pad end,
+    })
+    spotlight.toggle()
+
+    control.map_window(pad)
+    control.emit("window.open", pad)
+    equal("a window another module owns is not moved by the spotlight",
+        pad.workspace.name, "special:spotlight")
+    check("and the spotlight stays up for it", control.special_shown())
+
+    -- The launcher's own handler ran first and already took it elsewhere.
+    local launcher = window("launcher", "vicinae", ws, 2)
+    control.map_window(launcher)
+    launcher.workspace = control.special("vicinae")
+    control.emit("window.open", launcher)
+    equal("a window already moved off the spotlight is left where it went",
+        launcher.workspace.name, "special:vicinae")
+end
+
+-- A pad launch that never produces a window says so when it expires.
+do
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    local hl, control = fake_runtime({ active = editor, windows = { editor }, workspace = ws })
+    local scratchpad = scratchpads.new(hl, window_actions.new(hl))
+    scratchpad.define("ghostty-drop", {
+        class = "com.mitchellh.ghostty", cmd = "ghostty", w = 1600, h = 1000, isolate = true,
+    })
+    scratchpad.toggle("ghostty-drop")
+    equal("no notice while the launch is in flight", #control.executions, 0)
+    control.run_timer(15000)
+    local notice = control.executions[1]
+    check("an unrecognised launch is reported on expiry",
+        notice and notice.cmd:match("notify%-send") ~= nil and notice.cmd:match("ghostty%-drop") ~= nil)
+    check("the notice is skipped where notify-send is missing",
+        notice and notice.cmd:match("^command %-v notify%-send") ~= nil)
+
+    scratchpad.toggle("ghostty-drop")
+    local pad = control.launched(window("pad", "com.mitchellh.ghostty", ws, 1))
+    control.map_window(pad)
+    control.emit("window.open", pad)
+    control.run_timer(80)
+    check("a claimed launch's timeout passes silently",
+        control.run_timer(15000) and #control.executions == 1)
 end
 
 io.write(("%d checks, %d failures\n"):format(checks, failures))
