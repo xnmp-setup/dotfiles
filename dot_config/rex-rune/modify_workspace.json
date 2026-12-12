@@ -1,0 +1,21 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  Rex Rune (the Rex client) owns this file: it writes per-machine state here
+  (hosts, sessions, last_host, window/sidebar state) on every change. So only
+  the settings below are ensured and every other key is kept. Machines without
+  Rex Rune get an inert file. A file that is not valid JSON fails the apply
+  instead of being replaced.
+
+  - interface.hide_toolbar_buttons: hide the toolbar's buttons.
+*/ -}}
+{{- $ws := dict -}}
+{{- if .chezmoi.stdin | trim -}}
+{{-   $ws = fromJson .chezmoi.stdin -}}
+{{- end -}}
+{{- $interface := dict -}}
+{{- if hasKey $ws "interface" -}}
+{{-   $interface = get $ws "interface" -}}
+{{- end -}}
+{{- $interface = set $interface "hide_toolbar_buttons" true -}}
+{{- $ws = set $ws "interface" $interface -}}
+{{- toPrettyJson "  " $ws -}}
