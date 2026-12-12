@@ -13,7 +13,7 @@ declare -A theme_wallpapers=(
   [nord]="wp10368836-mac-os-yosemite-wallpapers.jpg"
   [ayu-mirage]="dark-mountain-golden-sunset-3440x1440.png"
   [horizon-dark]="starry-sky-desert-rocks.png"
-  [catppuccin-mocha]="yosemite-valley-winter-camera-original-3440x1440.png"
+  [catppuccin-mocha]="crater-lake-dusk-2560x1440.png"
   [catppuccin-lavender]="catppuccin-latte-alpine-morning-3440x1440.png"
   [catppuccin-latte]="catppuccin-latte-alpine-morning-3440x1440.png"
   [kanagawa]="omarchy-kanagawa.jpg"
@@ -21,7 +21,7 @@ declare -A theme_wallpapers=(
   [hackerman]="hackerman-phosphor-rift-3440x1440.png"
   [ethereal]="omarchy-ethereal.webp"
   [flexoki-light]="marek-piwnicki-rwcONvax9qE-unsplash.jpg"
-  [ayu-light]="haifoss-waterfall-iceland-blue-sky-3440x1440.png"
+  [ayu-light]="haifoss-waterfall-iceland.png"
   [osaka-jade]="omarchy-osaka-jade.webp"
   [artzen]="omarchy-artzen.png"
   [infernium-dark]="stephen-leonardi-eSNjFDbw_i4-unsplash.jpg"
@@ -31,7 +31,8 @@ declare -A theme_wallpapers=(
   [mint-light]="luca-micheli-r9RW20TrQ0Y-unsplash.jpg"
   [aurora]="starlit-canyon-outpaint-flare-3440x1440.png"
   [everforest-light-medium]="golden-meadow-sunset.png"
-  [selenized-light]="golden-meadow-sunset-3840x2160.png"
+  [selenized-light]="03099_potential_2560x1440.png"
+  [rose-pine-dawn]="rose-pine-dawn-leafy.png"
 )
 
 # Display-name exceptions that cannot be recovered from simple title casing.
@@ -62,6 +63,7 @@ declare -A locally_managed_desktop_themes=(
   [aurora]=1
   [everforest-light-medium]=1
   [selenized-light]=1
+  [rose-pine-dawn]=1
   [sunset]=1
 )
 

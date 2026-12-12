@@ -73,3 +73,8 @@
     type = "file"
     url = "https://raw.githubusercontent.com/fdidron/omarchy-ayu-light-theme/fca0566c4e34c750fa4c09174927d4fae17a9785/backgrounds/1-space-bullet.jpg"
     checksum.sha256 = "40da997c0bc8743205aa6afee7719bb750d7d8e51d8bcb80dae26c3babc292bd"
+
+["Pictures/Wallpaper/rose-pine-dawn-leafy.png"]
+    type = "file"
+    url = "https://raw.githubusercontent.com/rose-pine/wallpapers/5231136a4c03c027bad61f9a9d775f23feb1e5d9/illustration/leafy-dawn.png"
+    checksum.sha256 = "ca4d1ea4b5c2579c30c5b8911bd8299ae07f8d4338bebfb0ba491130009cb972"

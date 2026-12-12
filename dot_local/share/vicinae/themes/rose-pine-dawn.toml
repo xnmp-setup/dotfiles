@@ -1,0 +1,32 @@
+# Rose Pine Dawn
+# Official Rose Pine Dawn palette (rose-pine/palette)
+
+[meta]
+version = 1
+name = "Rose Pine Dawn"
+description = "Warm pink-cream Rose Pine Dawn with rose and iris accents"
+variant = "light"
+
+[colors.core]
+background = "#faf4ed"
+foreground = "#575279"
+secondary_background = "#f2e9e1"
+border = "#dfdad9"
+accent = "#d7827e"
+
+[colors.accents]
+blue = "#286983"
+green = "#286983"
+magenta = "#b4637a"
+orange = "#ea9d34"
+purple = "#907aa9"
+red = "#b4637a"
+yellow = "#ea9d34"
+cyan = "#56949f"
+
+[colors.list.item.selection]
+background = { name = "#dfdad9", opacity = 0.85 }
+secondary_background = "#fffaf3"
+
+[colors.list.item.hover]
+background = { name = "#dfdad9", opacity = 0.45 }
