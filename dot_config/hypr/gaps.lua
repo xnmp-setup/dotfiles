@@ -1,4 +1,4 @@
--- gaps.lua — step the tiling gaps up and down at runtime (Super+Alt+=/-).
+-- gaps.lua — step the tiling gaps up and down at runtime (Super+Alt+-/=).
 --
 -- Gaps move in whole multiples of the configured base, so inner and outer keep
 -- their configured proportion at every step, and level 1 is exactly the config
