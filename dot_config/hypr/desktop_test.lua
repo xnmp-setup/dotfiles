@@ -6,6 +6,7 @@ package.path = (arg[0]:match("^(.*)/") or ".") .. "/?.lua;" .. package.path
 local app_switcher   = require("app_switcher")
 local display_mirrors = require("display_mirror")
 local exposes        = require("expose")
+local focus_dims     = require("focus_dim")
 local group_actions  = require("group_actions")
 local host_capabilities = require("host_capabilities")
 local nightlights     = require("nightlight")
@@ -2132,6 +2133,71 @@ do
     end
     check("spotlight restores floating window size", restored_size)
     check("spotlight restores floating window position", restored_position)
+end
+
+--------------------------------------------------------------------------------
+-- Focus dim (Super+D)
+--------------------------------------------------------------------------------
+
+do
+    local function dim_state(control)
+        local configs = control.configs
+        local last = configs[#configs]
+        return last and last.decoration and last.decoration.dim_inactive
+    end
+
+    local ws = { id = 1, name = "1" }
+    local editor = window("editor", "editor", ws, 0)
+    local browser = window("browser", "browser", ws, 1)
+    local hl, control = fake_runtime({
+        active = editor,
+        windows = { editor, browser },
+        workspace = ws,
+    })
+    local focus_dim = focus_dims.new(hl)
+
+    check("focus dim turns on for the active window", focus_dim.toggle())
+    equal("focus dim enables dim_inactive", dim_state(control), true)
+    check("focus dim records active state", focus_dim.is_active())
+
+    control.emit("window.active")
+    check("focus dim survives a re-focus of the same window", focus_dim.is_active())
+
+    control.set_active(browser)
+    control.emit("window.active")
+    check("focus dim ends when another window takes focus", not focus_dim.is_active())
+    equal("focus dim disables dim_inactive on focus loss", dim_state(control), false)
+
+    control.set_active(editor)
+    control.emit("window.active")
+    check("refocusing the old window does not resume focus dim", not focus_dim.is_active())
+
+    check("focus dim can start again", focus_dim.toggle())
+    check("toggling again ends focus dim", focus_dim.toggle())
+    equal("toggling off disables dim_inactive", dim_state(control), false)
+    check("toggling on with an inactive mode does nothing to stop",
+        not focus_dim.stop())
+
+    focus_dim.toggle()
+    control.set_active(nil)
+    control.emit("window.active")
+    check("focus dim ends when focus goes to an empty workspace",
+        not focus_dim.is_active())
+
+    control.set_active(editor)
+    focus_dim.toggle()
+    control.emit("window.close", browser)
+    check("closing another window keeps focus dim", focus_dim.is_active())
+    control.emit("window.close", editor)
+    check("closing the focused window ends focus dim", not focus_dim.is_active())
+    equal("closing the focused window disables dim_inactive", dim_state(control), false)
+end
+
+do
+    local hl = fake_runtime({ windows = {} })
+    local focus_dim = focus_dims.new(hl)
+    check("focus dim refuses without an active window", not focus_dim.toggle())
+    check("focus dim stays off without an active window", not focus_dim.is_active())
 end
 
 --------------------------------------------------------------------------------

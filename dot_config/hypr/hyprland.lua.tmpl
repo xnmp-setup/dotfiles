@@ -935,6 +935,10 @@ end)
 local spotlight = spotlights.new(hl, window_actions)
 hl.bind(mainMod .. " + CTRL + end", spotlight.toggle)
 
+-- Focus mode: dim everything but the focused window until it loses focus.
+local focus_dim = require("focus_dim").new(hl)
+hl.bind(mainMod .. " + D", focus_dim.toggle)
+
 -- Invade the neighbour in that direction, crossing monitors when necessary.
 hl.bind(mainMod .. " + ALT + left",  navigation.invade("left"))
 hl.bind(mainMod .. " + ALT + right", navigation.invade("right"))
