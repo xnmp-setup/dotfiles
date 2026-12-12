@@ -788,7 +788,11 @@ hl.bind(mainMod .. " + F1", function()
     if expose.is_active() then expose.toggle() end
     return untiled.toggle()
 end)
-hl.bind("F3", app_switcher.toggle(default_terminal))
+hl.bind("F3", app_switcher.toggle({
+    name = "rex-rune",
+    classes = { ["dev.shuv.rex-rune"] = true },
+    launch = "rex-rune",
+}))
 hl.bind("F4", app_switcher.toggle({
     name = "obsidian",
     classes = { obsidian = true, ["md.obsidian.Obsidian"] = true },
