@@ -7,6 +7,9 @@
   instead of being replaced.
 
   - interface.hide_toolbar_buttons: hide the toolbar's buttons.
+  - font_size, font_size_unit: 12pt terminal text. The UI only steps from the
+    current value, so a fractional size cannot be rounded off there. A size
+    changed in the UI is reset by the next apply.
 */ -}}
 {{- $ws := dict -}}
 {{- if .chezmoi.stdin | trim -}}
@@ -18,4 +21,6 @@
 {{- end -}}
 {{- $interface = set $interface "hide_toolbar_buttons" true -}}
 {{- $ws = set $ws "interface" $interface -}}
+{{- $ws = set $ws "font_size" 12 -}}
+{{- $ws = set $ws "font_size_unit" "pt" -}}
 {{- toPrettyJson "  " $ws -}}
