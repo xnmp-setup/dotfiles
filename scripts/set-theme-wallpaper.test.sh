@@ -582,6 +582,15 @@ assert_contains "$test_root/chrome-restart.log" "-TERM -U $(id -u) -x hyprpaper"
 assert_contains "$test_root/chrome-restart.log" "-f hyprpaper"
 assert_contains "$test_root/asleep.out" "Hyprpaper applied immediately"
 
+# With every monitor asleep, Hyprland lists only its FALLBACK stand-in. That is
+# not another machine's monitor: hyprpaper must still restart, or the sleeping
+# monitors wake to the old wallpaper (the sunrise theme switch hits this).
+: >"$test_root/chrome-restart.log"
+rm -f "$test_root/hyprpaper-stopped"
+TEST_HYPR_CONNECTED="FALLBACK" run_set_theme cosmic-dusk >"$test_root/all-asleep.out"
+assert_contains "$test_root/chrome-restart.log" "-TERM -U $(id -u) -x hyprpaper"
+assert_contains "$test_root/chrome-restart.log" "-f hyprpaper"
+
 # hyprpaper that crashes on restart is reported, not claimed as applied.
 : >"$test_root/chrome-restart.log"
 rm -f "$test_root/hyprpaper-stopped"

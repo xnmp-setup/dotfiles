@@ -499,6 +499,9 @@ hyprpaper_config_covers_connected() {
     mapfile -t connected < <(hyprctl monitors 2>/dev/null | awk '/^Monitor / { print $2 }')
   fi
   for monitor in "${connected[@]}"; do
+    # Hyprland's stand-in output while every monitor is asleep, not a screen
+    # the config could cover.
+    [[ "$monitor" == FALLBACK ]] && continue
     [[ " ${configured[*]} " == *" $monitor "* ]] || return 1
   done
 }
