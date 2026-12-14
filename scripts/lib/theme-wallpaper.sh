@@ -32,7 +32,7 @@ declare -A theme_wallpapers=(
   [aurora]="aurora-fjord-longexposure-3440x1440.png"
   [everforest-light-medium]="golden-meadow-sunset.png"
   [selenized-light]="03099_potential_2560x1440.png"
-  [rose-pine-dawn]="rose-pine-dawn-leafy.png"
+  [rose-pine-dawn]="wp10368864-mac-os-yosemite-wallpapers.jpg"
 )
 
 # Display-name exceptions that cannot be recovered from simple title casing.
