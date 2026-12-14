@@ -660,7 +660,8 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from scripts.test_desktop_theme_solar import scheduler
 home = Path(sys.argv[2])
-assert scheduler.switch_to_light(
+assert scheduler.switch_theme(
+    "light",
     Path(sys.argv[1]) / "scripts/set-theme.sh",
     home / ".local/state/desktop-theme",
 )
@@ -887,5 +888,12 @@ assert_contains "$test_root/invalid.out" "Wallpaper cannot be empty"
 run_set_theme ayu-light >"$test_root/remember-light.out" 2>&1
 run_set_theme cosmic-dusk >"$test_root/remember-dark.out" 2>&1
 assert_contains "$theme_state" '"last_light": "ayu-light"'
+run_set_theme ayu-light >"$test_root/remember-again.out" 2>&1
+assert_contains "$theme_state" '"last_dark": "cosmic-dusk"'
+run_set_theme --list-dark-desktop-themes >"$test_root/dark-list.out"
+grep -qx cosmic-dusk "$test_root/dark-list.out" \
+  || fail "a complete dark theme is missing from the dark list"
+! grep -qx ayu-light "$test_root/dark-list.out" \
+  || fail "a light theme is listed as dark"
 
 echo "set-theme wallpaper tests passed"

@@ -23,7 +23,8 @@ local HYPRSHADE =
     .. " { command -v python3 >/dev/null 2>&1 && exec " .. SOLAR .. "; };"
     .. " exec hyprshade auto'"
 
--- Both desktops and laptops switch a dark desktop theme at sunrise. Keep this
+-- Both desktops and laptops switch to a light desktop theme at sunrise and a
+-- dark one at sunset. Keep this
 -- separate from the shader daemon: theme changes reload Hyprland and signal
 -- that daemon to reapply its shader, which must not pick another theme.
 local THEME =

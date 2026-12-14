@@ -39,17 +39,22 @@ class SunriseThemeTests(unittest.TestCase):
         self.cli.write_text('''#!/usr/bin/env bash
 set -eu
 cd -- "$(dirname -- "$0")"
-if [[ "$1" == --list-light-desktop-themes ]]; then
+if [[ "$1" == --list-*-desktop-themes ]]; then
   [[ ! -e listing-fails ]] || exit 1
-  cat available
+  mode=${1#--list-}
+  cat "available-${mode%-desktop-themes}"
   exit 0
 fi
 [[ ! -e apply-fails ]] || exit 1
 if [[ -e require-noninteractive-input && -t 0 ]]; then exit 42; fi
 printf '%s\\n' "$1" >> applied
-printf '{"mode":"light","slug":"%s"}\\n' "$1" > current.json
+printf '%s\\n' "$*" >> invoked
+mode=dark
+! grep -qx -- "$1" available-light || mode=light
+printf '{"mode":"%s","slug":"%s"}\\n' "$mode" "$1" > current.json
 ''')
-        (self.root / "available").write_text("mapquest\nayu-light\ncatppuccin-latte\n")
+        (self.root / "available-light").write_text("mapquest\nayu-light\ncatppuccin-latte\n")
+        (self.root / "available-dark").write_text("aurora\nnord\n")
         self.set_mode("dark")
         start = solar.solar_day_start(1782000000, 151.21)
         self.sun = solar.calc_sun(start, -33.87)
@@ -61,8 +66,11 @@ printf '{"mode":"light","slug":"%s"}\\n' "$1" > current.json
     def applied(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def switch(self):
-        return scheduler.switch_to_light(self.cli, self.root)
+    def switch(self, mode="light"):
+        return scheduler.switch_theme(mode, self.cli, self.root)
+
+    def invoked(self):
+        return (self.root / "invoked").read_text().splitlines()
 
     def run_at(self, moments, after_tick=None):
         with (
@@ -108,7 +116,7 @@ printf '{"mode":"light","slug":"%s"}\\n' "$1" > current.json
 from pathlib import Path
 import sys
 from scripts.test_desktop_theme_solar import scheduler
-sys.exit(0 if scheduler.switch_to_light(Path(sys.argv[1]), Path(sys.argv[2])) else 1)
+sys.exit(0 if scheduler.switch_theme("light", Path(sys.argv[1]), Path(sys.argv[2])) else 1)
 """
         result = subprocess.run(
             [sys.executable, "-c", code, str(self.cli), str(self.root)],
@@ -140,7 +148,7 @@ sys.exit(0 if scheduler.switch_to_light(Path(sys.argv[1]), Path(sys.argv[2])) el
         self.assertEqual(self.applied(), [])
 
     def test_no_available_theme_keeps_dark_theme_and_allows_retry(self):
-        (self.root / "available").write_text("")
+        (self.root / "available-light").write_text("")
         self.assertFalse(self.switch())
         self.assertEqual(json.loads(self.state.read_text())["mode"], "dark")
         self.assertEqual(self.applied(), [])
@@ -162,9 +170,38 @@ sys.exit(0 if scheduler.switch_to_light(Path(sys.argv[1]), Path(sys.argv[2])) el
             self.assertEqual(self.applied(), [])
         self.assertTrue(self.switch())
 
-    def test_nighttime_does_not_change_the_theme(self):
-        self.run_at([self.sun.sunrise - 60, self.sun.sunset, self.sun.sunset + 60])
-        self.assertEqual(self.applied(), [])
+    def test_sunset_restores_the_last_dark_theme_without_restarting_chrome(self):
+        self.state.write_text(json.dumps({"mode": "light", "last_dark": "nord"}))
+        self.run_at([self.sun.sunset - 60, self.sun.sunset])
+        self.assertEqual(self.invoked(), ["nord"])
+
+    def test_sunrise_restarts_chrome(self):
+        self.state.write_text(json.dumps({"mode": "dark", "last_light": "ayu-light"}))
+        self.run_at([self.sun.sunrise])
+        self.assertEqual(self.invoked(), ["ayu-light --restart-chrome"])
+
+    def test_nighttime_login_switches_a_light_theme(self):
+        for moment in [self.sun.sunrise - 3600, self.sun.sunset + 3600]:
+            with self.subTest(moment=moment):
+                self.log.unlink(missing_ok=True)
+                self.state.write_text(json.dumps({"mode": "light", "vicinae_dark": "nord"}))
+                self.run_at([moment])
+                self.assertEqual(self.applied(), ["nord"])
+
+    def test_unknown_last_dark_theme_falls_back_to_an_available_one(self):
+        self.set_mode("light")
+        self.assertTrue(self.switch("dark"))
+        self.assertIn(self.applied()[0], ["aurora", "nord"])
+
+    def test_manual_light_theme_at_night_lasts_until_next_sunset(self):
+        self.set_mode("light")
+        night = [self.sun.sunset + step * 1800.3 for step in range(20)]
+        self.assertGreater(self.tomorrow.sunrise, night[-1])
+        self.run_at(night, after_tick=lambda _: self.set_mode("light"))
+        self.assertEqual(len(self.applied()), 1)
+        self.run_at([self.sun.sunset, self.tomorrow.sunrise, self.tomorrow.sunset],
+                    after_tick=lambda _: self.set_mode("light"))
+        self.assertEqual(len(self.applied()), 3)
 
     def test_sunrise_and_daytime_login_switch_dark_themes(self):
         self.run_at([self.sun.sunrise - 60, self.sun.sunrise, self.sun.sunrise + 60])

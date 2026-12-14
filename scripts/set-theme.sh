@@ -69,6 +69,7 @@ Options:
       --list-wallpapers           List available wallpaper filenames.
       --list-desktop-themes       List complete desktop theme names.
       --list-light-desktop-themes List complete light desktop theme slugs.
+      --list-dark-desktop-themes List complete dark desktop theme slugs.
       --restart-chrome            Restart a running Chrome after installing its theme.
   -h, --help                      Show this help.
 
@@ -94,6 +95,8 @@ list_desktop_themes() {
   while IFS= read -r theme; do
     if [[ "$mode" == light ]]; then
       desktop_theme_is_light "$theme" || continue
+    elif [[ "$mode" == dark ]]; then
+      ! desktop_theme_is_light "$theme" || continue
     fi
     title=$(title_case "$theme")
     wallpaper_path=""
@@ -141,6 +144,10 @@ while (( $# > 0 )); do
       ;;
     --list-light-desktop-themes)
       list_desktop_themes light slug
+      exit
+      ;;
+    --list-dark-desktop-themes)
+      list_desktop_themes dark slug
       exit
       ;;
     --restart-chrome)
@@ -273,14 +280,17 @@ vicinae_dark=$(desktop_theme_read_vicinae_name "$vicinae_config" dark || true)
   || vicinae_dark=$(desktop_theme_read_state_value "$theme_state_file" vicinae_dark || true)
 vicinae_light=${vicinae_light:-yosemite-glow}
 vicinae_dark=${vicinae_dark:-nord}
-# The light theme to return to at sunrise. Kept apart from vicinae_light, which
-# follows whatever is picked inside Vicinae.
+# The themes to return to at sunrise and sunset. Kept apart from vicinae_*,
+# which follow whatever is picked inside Vicinae.
 last_light=$(desktop_theme_read_state_value "$theme_state_file" last_light || true)
 last_light=${last_light:-$vicinae_light}
+last_dark=$(desktop_theme_read_state_value "$theme_state_file" last_dark || true)
+last_dark=${last_dark:-$vicinae_dark}
 if [[ "$theme_mode" == "light" ]]; then
   last_light="$slug"
   vicinae_light="$slug"
 else
+  last_dark="$slug"
   vicinae_dark="$slug"
 fi
 
@@ -1353,7 +1363,8 @@ if desktop_theme_write_state \
   "$wez_state" \
   "$vicinae_light" \
   "$vicinae_dark" \
-  "$last_light"; then
+  "$last_light" \
+  "$last_dark"; then
   echo "  ✓ Local theme state → $(desktop_theme_state_file)"
 else
   skipped+=("Local theme state (could not write $(desktop_theme_state_file))")
