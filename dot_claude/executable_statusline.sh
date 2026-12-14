@@ -140,6 +140,26 @@ if [ -f "${HOME}/.claude/scripts/quota_pace.py" ]; then
     || QUOTA_SEG=""
 fi
 
+# Extra segments: each executable in ~/.claude/statusline-segments/ gets the
+# statusline JSON on stdin and prints a short segment, or nothing when it does
+# not apply (a segment decides for itself, e.g. by project dir). The directory
+# is the user's own, never a repo's, so opening a repo runs none of its code.
+# No directory (the usual case on other machines) means no segments.
+EXTRA_SEG=""
+SEG_DIR="${HOME}/.claude/statusline-segments"
+if [ -d "$SEG_DIR" ]; then
+  for seg in "$SEG_DIR"/*; do
+    [ -f "$seg" ] && [ -x "$seg" ] || continue
+    # GNU timeout is absent on stock macOS: run unbounded there.
+    if command -v timeout >/dev/null 2>&1; then
+      out=$(printf '%s' "$INPUT" | timeout 2 "$seg" 2>/dev/null) || out=""
+    else
+      out=$(printf '%s' "$INPUT" | "$seg" 2>/dev/null) || out=""
+    fi
+    [ -n "$out" ] && EXTRA_SEG="${EXTRA_SEG:+$EXTRA_SEG  }$out"
+  done
+fi
+
 # DeepSeek's API has no subscription windows to pace: the session bills a
 # prepaid balance, so show what is left and what today has cost instead.
 case "${ANTHROPIC_BASE_URL:-}" in
@@ -156,7 +176,7 @@ esac
 echo "$OUTPUT" \
   | sed \
       -e 's|\.\.\./||g' \
-  | STATUSLINE_THEME="$STATUSLINE_THEME" QUOTA_SEG="$QUOTA_SEG" \
+  | STATUSLINE_THEME="$STATUSLINE_THEME" QUOTA_SEG="$QUOTA_SEG" EXTRA_SEG="$EXTRA_SEG" \
     REWARM="$REWARM" MINS_LEFT="$MINS_LEFT" FRAC_CACHED="$FRAC_CACHED" AGE_MIN="$AGE_MIN" python3 -c '
 import sys, re, os
 
@@ -423,6 +443,10 @@ for line in sys.stdin:
             when = f"in {int(round(ml))}m"
             seg = f"  \x1b[38;5;{col}m⟳{format_cost(rv)} {when}\x1b[0m"
             line = line.rstrip("\n") + seg + "\n"
+    # extra segments (~/.claude/statusline-segments), before the quota pace
+    extra_seg = os.environ.get("EXTRA_SEG", "")
+    if extra_seg:
+        line = line.rstrip("\n") + "  " + extra_seg + "\n"
     # weekly-limit pace on the far right (pre-rendered by quota_pace.py)
     quota_seg = os.environ.get("QUOTA_SEG", "")
     if quota_seg:
