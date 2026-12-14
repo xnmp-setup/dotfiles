@@ -33,5 +33,28 @@
         "timeout": 5
       }
     ]
+  },
+  "rex-integration": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/rex-agy-hook session-start",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/rex-agy-hook sync",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/rex-agy-hook sync",
+        "timeout": 5
+      }
+    ]
   }
 }

@@ -1,0 +1,388 @@
+#!/bin/sh
+# Rex integration hook for Antigravity CLI (`agy`).
+# Depends on the `rex` CLI for SessionStart context and on a Rex terminal
+# exporting REX_BLOCK / OSC7577_TOKEN. Outside Rex (or when `rex` is absent),
+# every exit path emits `{}` so Antigravity starts and runs cleanly on every
+# platform (Arch, NixOS, macOS, WSL).
+#
+# Usage (configured in ~/.gemini/config/hooks.json):
+#   rex-agy-hook session-start  # inject Rex context, emit OSC 7577 Program
+#                               # Resume report, and sync tab title (OSC 0)
+#   rex-agy-hook sync           # PreInvocation / Stop: ensure OSC 7577 is
+#                               # reported once per (agy process, conversation)
+#                               # and mirror Antigravity's conversation title
+#                               # into the Rex tab bar via OSC 0
+
+mode="${1:-session-start}"
+
+# Drain stdin so Antigravity's hook pipe never receives SIGPIPE.
+payload=$(cat 2>/dev/null)
+
+# Fast path outside Rex: emit empty JSON response with zero extra subprocesses.
+if [ -z "${REX_BLOCK:-}" ] && [ -z "${OSC7577_TOKEN:-}" ]; then
+  printf '{}\n'
+  exit 0
+fi
+
+is_uuid() {
+  case "$1" in
+    ????????-????-????-????-????????????)
+      case "$1" in
+        *[!0-9a-fA-F-]*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# Pure-POSIX extraction of "conversationId" from hook stdin JSON.
+extract_conv_id() {
+  case "$1" in
+    *'"conversationId"'*)
+      rest=${1#*'"conversationId"'}
+      rest=${rest#*:}
+      rest=${rest#*'"'}
+      printf '%s' "${rest%%'"'*}"
+      ;;
+  esac
+}
+
+extract_json_field() {
+  field=$2
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$1" | jq -r --arg k "$field" '.[$k] // empty' 2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$1" | REX_FIELD="$field" python3 -c '
+import json, os, sys
+try:
+    v = json.load(sys.stdin).get(os.environ["REX_FIELD"])
+    if isinstance(v, str):
+        sys.stdout.write(v)
+except Exception:
+    pass
+' 2>/dev/null
+  fi
+}
+
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -c1-64
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | cut -c1-64
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 | sed 's/^.* //' | cut -c1-64
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+  else
+    return 1
+  fi
+}
+
+cache_path_for_block() {
+  prefix=$1
+  raw="${REX_BLOCK:-}"
+  [ -n "$raw" ] || return 1
+  # Replace colons (e.g. "block:01a2...") with underscores for safe filenames.
+  case "$raw" in
+    *:*) safe="${raw%%:*}_${raw#*:}" ;;
+    *)   safe="$raw" ;;
+  esac
+  case "$safe" in
+    ""|*[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  printf '%s/%s.%s' "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}" "$prefix" "$safe"
+}
+
+write_cache() {
+  path=$1
+  value=$2
+  [ -n "$path" ] || return 0
+  tmp="${path}.$$"
+  umask 077
+  if printf '%s\n' "$value" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$path" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+
+owner_resolved=0
+owner_pid=""
+tty_dev=""
+
+# Walk ancestors from $PPID to find the owning `agy` PID (so Rex keeps the
+# resume record alive for agy's lifetime rather than this short-lived hook)
+# and the owning process's TTY device.
+resolve_owner_and_tty() {
+  [ "$owner_resolved" -eq 1 ] && return 0
+  owner_resolved=1
+  owner_pid=""
+  fallback_pid=""
+  tty_dev=""
+
+  if [ -n "${REX_AGY_HOOK_OWNER_PID:-}" ]; then
+    owner_pid=$REX_AGY_HOOK_OWNER_PID
+    return 0
+  fi
+
+  pid=$PPID
+  depth=0
+  while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null && [ "$depth" -lt 16 ]; do
+    depth=$((depth + 1))
+    # Use args= instead of comm= because self-re-execed binaries (e.g. /usr/bin/agy
+    # on Linux) can show comm=exe while argv[0] still names /usr/bin/agy.
+    line=$(ps -o ppid=,tty=,args= -p "$pid" 2>/dev/null) || break
+    # Intentional word-splitting of ps columns (ppid, tty, argv0, ...).
+    # shellcheck disable=SC2086
+    set -- $line
+    pp="${1:-}"
+    tt="${2:-}"
+    argv0="${3:-}"
+    [ -n "$pp" ] || break
+    prog_base="${argv0##*/}"
+    prog_base="${prog_base#-}"
+
+    has_tty=0
+    case "$tt" in
+      pts/*|tty*)
+        has_tty=1
+        ;;
+    esac
+
+    case "$prog_base" in
+      agy|antigravity|agy-cli)
+        if [ -z "$owner_pid" ]; then
+          owner_pid=$pid
+          [ "$has_tty" -eq 1 ] && tty_dev="/dev/$tt"
+        fi
+        ;;
+      sh|dash|bash|zsh|fish|ksh|mksh|ash|nu|tcsh|csh)
+        ;;
+      *)
+        if [ -z "$fallback_pid" ] && [ "$has_tty" -eq 1 ]; then
+          fallback_pid=$pid
+          [ -z "$tty_dev" ] && tty_dev="/dev/$tt"
+        fi
+        ;;
+    esac
+
+    [ -n "$owner_pid" ] && [ -n "$tty_dev" ] && break
+    [ "$pp" = "$pid" ] && break
+    pid=$pp
+  done
+
+  owner_pid="${owner_pid:-${fallback_pid:-$PPID}}"
+}
+
+# Deliver a terminal escape sequence to agy's pane TTY (never stdout).
+# Prefer the owning agy process's TTY over /dev/tty so a hook spawned under a
+# separate tool PTY still writes to agy's pane terminal.
+write_tty() {
+  seq=$1
+  if [ -n "${REX_AGY_HOOK_TTY:-}" ]; then
+    { printf '%s' "$seq" > "$REX_AGY_HOOK_TTY"; } 2>/dev/null
+    return $?
+  fi
+  resolve_owner_and_tty
+  if [ -n "$tty_dev" ] && [ -w "$tty_dev" ] && { printf '%s' "$seq" > "$tty_dev"; } 2>/dev/null; then
+    return 0
+  fi
+  { printf '%s' "$seq" > /dev/tty; } 2>/dev/null
+}
+
+emit_osc7577() {
+  conv_id=$1
+  [ -n "${OSC7577_TOKEN:-}" ] || return 0
+  is_uuid "$conv_id" || return 0
+
+  resolve_owner_and_tty
+  case "$owner_pid" in
+    ""|*[!0-9]*) return 0 ;;
+  esac
+
+  now="${REX_AGY_HOOK_TIME:-$(date +%s 2>/dev/null)}"
+  case "$now" in
+    ""|*[!0-9]*) return 0 ;;
+  esac
+
+  # Standard base64 for "agy" and "--conversation" (inlined to avoid extra forks).
+  argv0_b64="YWd5"
+  argv1_b64="LS1jb252ZXJzYXRpb24="
+  argv2_b64=$(printf '%s' "$conv_id" | base64 2>/dev/null | tr -d '\r\n')
+  [ -n "$argv2_b64" ] || return 0
+
+  body="pid=${owner_pid}:time=${now}"
+  cwd_val=$(extract_json_field "$payload" cwd)
+  case "$cwd_val" in
+    /*)
+      cwd_b64=$(printf '%s' "$cwd_val" | base64 2>/dev/null | tr -d '\r\n')
+      [ -n "$cwd_b64" ] && body="${body}:cwd=${cwd_b64}"
+      ;;
+  esac
+  body="${body}:argv=${argv0_b64},${argv1_b64},${argv2_b64}"
+
+  mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | sha256_hex 2>/dev/null)
+  case "$mac" in
+    *[!0-9a-f]*) return 0 ;;
+  esac
+  [ "${#mac}" -eq 64 ] || return 0
+
+  # ESC \ (ST) terminates the OSC 7577 sequence.
+  # shellcheck disable=SC1003
+  seq=$(printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac")
+  write_tty "$seq" || return 0
+
+  cachefile=$(cache_path_for_block rex-agy-resume 2>/dev/null) || cachefile=""
+  [ -n "$cachefile" ] && write_cache "$cachefile" "$PPID $conv_id"
+}
+
+find_summaries_db() {
+  if [ -n "${REX_AGY_SUMMARIES_DB:-}" ]; then
+    [ -r "$REX_AGY_SUMMARIES_DB" ] && printf '%s' "$REX_AGY_SUMMARIES_DB"
+    return 0
+  fi
+  if [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}" ] \
+    && [ -r "$ANTIGRAVITY_APP_DATA_DIR/conversation_summaries.db" ]
+  then
+    printf '%s/conversation_summaries.db' "$ANTIGRAVITY_APP_DATA_DIR"
+    return 0
+  fi
+  tpath=$(extract_json_field "$payload" transcriptPath)
+  case "$tpath" in
+    */brain/*)
+      app_dir=${tpath%%/brain/*}
+      if [ -r "$app_dir/conversation_summaries.db" ]; then
+        printf '%s/conversation_summaries.db' "$app_dir"
+        return 0
+      fi
+      ;;
+  esac
+  if [ -r "$HOME/.gemini/antigravity-cli/conversation_summaries.db" ]; then
+    printf '%s/.gemini/antigravity-cli/conversation_summaries.db' "$HOME"
+  fi
+}
+
+lookup_conv_title() {
+  conv_id=$1
+  is_uuid "$conv_id" || return 0
+  db=$(find_summaries_db)
+  [ -n "$db" ] && [ -r "$db" ] || return 0
+
+  if command -v sqlite3 >/dev/null 2>&1; then
+    # conv_id is strictly validated as hex + hyphens by is_uuid above.
+    sqlite3 -init /dev/null -readonly -batch -noheader -cmd '.timeout 500' \
+      "$db" \
+      "SELECT title FROM conversation_summaries WHERE conversation_id = '$conv_id' LIMIT 1;" \
+      2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$db" "$conv_id" << 'PY' 2>/dev/null
+import sqlite3, sys
+try:
+    con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=0.5)
+    row = con.execute(
+        "SELECT title FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+        (sys.argv[2],),
+    ).fetchone()
+    if row and row[0]:
+        sys.stdout.write(str(row[0]))
+except Exception:
+    pass
+PY
+  fi
+}
+
+# Mirror Antigravity's auto-generated (or /rename) conversation title into the
+# Rex tab bar via OSC 0, matching how Claude Code sets tab titles in Rex Rune.
+sync_tab_title() {
+  conv_id=$1
+  force=${2:-0}
+  [ -n "${REX_BLOCK:-}" ] || return 0
+  is_uuid "$conv_id" || return 0
+
+  raw_title=$(lookup_conv_title "$conv_id")
+  [ -n "$raw_title" ] || return 0
+
+  # Strip ASCII control characters (including ESC/BEL/CR/LF) and cap length.
+  title=$(printf '%s' "$raw_title" | LC_ALL=C tr -d '[:cntrl:]' | cut -c1-80)
+  [ -n "$title" ] || return 0
+
+  title_cache=$(cache_path_for_block rex-agy-title 2>/dev/null) || title_cache=""
+  if [ "$force" -eq 0 ] && [ -n "$title_cache" ]; then
+    cached_title=""
+    { IFS= read -r cached_title < "$title_cache"; } 2>/dev/null
+    if [ "$cached_title" = "$PPID $conv_id $title" ]; then
+      return 0
+    fi
+  fi
+
+  seq=$(printf '\033]0;%s\007' "$title")
+  write_tty "$seq" || return 0
+  [ -n "$title_cache" ] && write_cache "$title_cache" "$PPID $conv_id $title"
+}
+
+emit_inject_json() {
+  msg=$1
+  if command -v jq >/dev/null 2>&1; then
+    jq -nc --arg msg "$msg" \
+      '{"injectSteps":[{"systemMessage":{"systemMessage":$msg}}]}' 2>/dev/null \
+      && return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    REX_MSG="$msg" python3 -c '
+import json, os
+print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": os.environ["REX_MSG"]}}]}))
+' 2>/dev/null && return 0
+  fi
+  return 1
+}
+
+conv_id=$(extract_conv_id "$payload")
+if ! is_uuid "$conv_id"; then
+  conv_id=$(extract_json_field "$payload" conversationId)
+fi
+if ! is_uuid "$conv_id"; then
+  conv_id="${ANTIGRAVITY_CONVERSATION_ID:-}"
+fi
+
+if [ "$mode" = "sync" ] || [ "$mode" = "resume" ]; then
+  # PreInvocation / Stop: always emit {}, report OSC 7577 once per
+  # (agy process, conversationId), and keep the Rex tab title in sync.
+  printf '{}\n'
+  if [ -n "${OSC7577_TOKEN:-}" ] && is_uuid "$conv_id"; then
+    cachefile=$(cache_path_for_block rex-agy-resume 2>/dev/null) || cachefile=""
+    cached=""
+    [ -n "$cachefile" ] && { IFS= read -r cached < "$cachefile"; } 2>/dev/null
+    if [ "$cached" != "$PPID $conv_id" ]; then
+      emit_osc7577 "$conv_id"
+    fi
+  fi
+  sync_tab_title "$conv_id" 0
+  exit 0
+fi
+
+# SessionStart mode:
+# 1. Emit OSC 7577 Program Resume report (best-effort; never blocks context).
+emit_osc7577 "$conv_id"
+
+# 2. If this is a resumed conversation that already has a title, set the tab
+#    title immediately.
+sync_tab_title "$conv_id" 1
+
+# 3. Fetch Rex's startup context and wrap it into Antigravity's SessionStart
+#    JSON contract. Session auto-naming is left off because tabs are named
+#    automatically via OSC 0 above without clobbering the shared sidebar
+#    session name. Redirect stdin from /dev/null so `rex __internal
+#    session-start` does not try to parse Claude hook JSON.
+if [ -n "${REX_BLOCK:-}" ] && command -v rex >/dev/null 2>&1; then
+  rex_text=$(rex __internal session-start --agent claude --feature-session-naming=false </dev/null 2>/dev/null || true)
+  if [ -n "$rex_text" ]; then
+    rex_text=$(printf '%s' "$rex_text" | sed 's|The rex skill (/rex)|The rex skill|g')
+    if emit_inject_json "$rex_text"; then
+      exit 0
+    fi
+  fi
+fi
+
+printf '{}\n'
+exit 0
