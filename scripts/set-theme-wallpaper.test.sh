@@ -326,6 +326,13 @@ cat > "$test_root/bin/systemctl" <<'EOF'
 printf '%s\n' "$*" >>"$TEST_SYSTEMCTL_LOG"
 [[ "$*" == "reload --user app-com.mitchellh.ghostty.service" ]]
 EOF
+# gsettings reaches the real session's settings over D-Bus whatever HOME is, so
+# without this stub a test run changes the desktop's light/dark mode.
+cat > "$test_root/bin/gsettings" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$test_root/bin/gsettings"
 cat > "$test_root/bin/hyprctl" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$*" == "monitors -j" ]]; then
