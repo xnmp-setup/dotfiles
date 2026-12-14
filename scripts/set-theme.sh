@@ -273,7 +273,12 @@ vicinae_dark=$(desktop_theme_read_vicinae_name "$vicinae_config" dark || true)
   || vicinae_dark=$(desktop_theme_read_state_value "$theme_state_file" vicinae_dark || true)
 vicinae_light=${vicinae_light:-yosemite-glow}
 vicinae_dark=${vicinae_dark:-nord}
+# The light theme to return to at sunrise. Kept apart from vicinae_light, which
+# follows whatever is picked inside Vicinae.
+last_light=$(desktop_theme_read_state_value "$theme_state_file" last_light || true)
+last_light=${last_light:-$vicinae_light}
 if [[ "$theme_mode" == "light" ]]; then
+  last_light="$slug"
   vicinae_light="$slug"
 else
   vicinae_dark="$slug"
@@ -1347,7 +1352,8 @@ if desktop_theme_write_state \
   "$theme_mode" \
   "$wez_state" \
   "$vicinae_light" \
-  "$vicinae_dark"; then
+  "$vicinae_dark" \
+  "$last_light"; then
   echo "  ✓ Local theme state → $(desktop_theme_state_file)"
 else
   skipped+=("Local theme state (could not write $(desktop_theme_state_file))")

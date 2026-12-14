@@ -62,7 +62,7 @@ printf '{"mode":"light","slug":"%s"}\\n' "$1" > current.json
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def switch(self):
-        return scheduler.switch_to_random_light(self.cli, self.root)
+        return scheduler.switch_to_light(self.cli, self.root)
 
     def run_at(self, moments, after_tick=None):
         with (
@@ -79,6 +79,26 @@ printf '{"mode":"light","slug":"%s"}\\n' "$1" > current.json
         self.assertIn(self.applied()[0], ["mapquest", "ayu-light", "catppuccin-latte"])
         self.assertEqual(json.loads(self.state.read_text())["mode"], "light")
 
+    def test_the_last_light_theme_is_restored(self):
+        for state in [
+            {"mode": "dark", "last_light": "ayu-light", "vicinae_light": "mapquest"},
+            {"mode": "dark", "vicinae_light": "ayu-light"},
+        ]:
+            with self.subTest(state=state):
+                self.log.unlink(missing_ok=True)
+                for _ in range(5):
+                    self.state.write_text(json.dumps(state))
+                    self.assertTrue(self.switch())
+                self.assertEqual(self.applied(), ["ayu-light"] * 5)
+
+    def test_unusable_last_light_theme_falls_back_to_an_available_one(self):
+        for last in ["uninstalled", "", None, 7, ["ayu-light"]]:
+            with self.subTest(last=last):
+                self.log.unlink(missing_ok=True)
+                self.state.write_text(json.dumps({"mode": "dark", "last_light": last}))
+                self.assertTrue(self.switch())
+                self.assertIn(self.applied()[0], ["mapquest", "ayu-light", "catppuccin-latte"])
+
     def test_compositor_terminal_is_not_passed_to_the_theme_command(self):
         (self.root / "require-noninteractive-input").touch()
         master, terminal = pty.openpty()
@@ -88,7 +108,7 @@ printf '{"mode":"light","slug":"%s"}\\n' "$1" > current.json
 from pathlib import Path
 import sys
 from scripts.test_desktop_theme_solar import scheduler
-sys.exit(0 if scheduler.switch_to_random_light(Path(sys.argv[1]), Path(sys.argv[2])) else 1)
+sys.exit(0 if scheduler.switch_to_light(Path(sys.argv[1]), Path(sys.argv[2])) else 1)
 """
         result = subprocess.run(
             [sys.executable, "-c", code, str(self.cli), str(self.root)],

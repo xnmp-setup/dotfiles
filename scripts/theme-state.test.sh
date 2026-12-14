@@ -42,7 +42,8 @@ desktop_theme_write_state \
   "dark" \
   "Cosmic Dusk" \
   "yosemite-glow" \
-  "cosmic-dusk"
+  "cosmic-dusk" \
+  "ayu-light"
 
 [[ -f "$state_file" ]]
 [[ "$(desktop_theme_read_state_value "$state_file" slug)" == "cosmic-dusk" ]]
@@ -56,7 +57,8 @@ printf '%s\n' \
   '  "mode": "dark",' \
   '  "wezterm": "Cosmic Dusk",' \
   '  "vicinae_light": "yosemite-glow",' \
-  '  "vicinae_dark": "cosmic-dusk"' \
+  '  "vicinae_dark": "cosmic-dusk",' \
+  '  "last_light": "ayu-light"' \
   '}' > "$expected_state"
 cmp "$expected_state" "$state_file"
 
@@ -122,7 +124,8 @@ desktop_theme_write_state \
   "dark" \
   'Back\slash' \
   "light" \
-  "dark"
+  "dark" \
+  "light"
 
 rg -Fq '  "slug": "quoted\"slug",' "$state_file"
 rg -Fq '  "title": "Line\nBreak",' "$state_file"

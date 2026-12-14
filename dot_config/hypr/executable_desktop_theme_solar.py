@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Switch a dark desktop theme to a random installed light theme at sunrise.
+"""Switch a dark desktop theme to a light theme at sunrise.
+
+Picks the light theme last in use, or a random installed one if that is unknown
+or no longer complete.
 
 Started by Hyprland on desktops and laptops; other platforms do not launch it.
 Uses the night light's solar calculation and coordinates. A daytime login
@@ -32,7 +35,7 @@ from hyprshade_solar import (
 MAX_SLEEP_SECONDS = 60
 
 
-def switch_to_random_light(theme_cli: Path, state_dir: Path) -> bool:
+def switch_to_light(theme_cli: Path, state_dir: Path) -> bool:
     """Apply once if dark; return False on failure so the next tick retries."""
     try:
         # Share the Vicinae worker's lock, checking the current mode only after
@@ -65,7 +68,9 @@ def switch_to_random_light(theme_cli: Path, state_dir: Path) -> bool:
                     file=sys.stderr,
                 )
                 return False
-            theme = random.choice(themes)
+            # vicinae_light stands in for state written before last_light.
+            last = state.get("last_light") or state.get("vicinae_light")
+            theme = last if last in themes else random.choice(themes)
             # Hyprland supplies a TTY even when output is hidden. Never inherit
             # it: an interactive restart prompt would hold apply.lock forever,
             # blocking Vicinae. Chrome's external theme requires a restart.
@@ -94,7 +99,7 @@ def run_scheduler(lat: float, lon: float, theme_cli: Path, state_dir: Path) -> N
         # Consume each sunrise once, even if suspend skips the entire night.
         # Rechecking throughout one day would undo a manual dark-theme choice.
         if not night and sun.sunrise is not None and sun.sunrise != handled_sunrise:
-            if switch_to_random_light(theme_cli, state_dir):
+            if switch_to_light(theme_cli, state_dir):
                 handled_sunrise = sun.sunrise
 
         deadline = min(next_transition(now, sun, day_start), now + MAX_SLEEP_SECONDS)
