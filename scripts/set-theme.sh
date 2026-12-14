@@ -880,6 +880,18 @@ if [[ -f "$dr_css" ]] && command -v jq &>/dev/null; then
         }' > "$dr_file"
     fi
 
+    # A full-strength accent behind selected text is glaring on a dark page, so
+    # dark schemes tint the background with it instead. Applied after either
+    # source above, so hand-tuned presets get it too; light schemes keep theirs.
+    dr_sel=$(jq -r '.theme | select(.mode == 1) | .selectionColor
+      | select(test("^#([0-9a-fA-F]{3}){1,2}$"))' "$dr_file")
+    if [[ -n "$dr_sel" ]]; then
+      dr_sel_bg=$(jq -r '.theme.darkSchemeBackgroundColor' "$dr_file")
+      tmp=$(mktemp)
+      jq --arg sel "#$(mix "$dr_sel_bg" "$dr_sel" 30)" '.theme.selectionColor = $sel' \
+        "$dr_file" >"$tmp" && mv "$tmp" "$dr_file"
+    fi
+
     # Dark Reader's default settings pin per-site themes for filter-only sites
     # (Google Docs, Office Online, SharePoint, OneDrive): copies of its default
     # theme with mode 1. A per-site theme wins over .theme, so light palettes

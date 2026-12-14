@@ -796,6 +796,32 @@ LUA
       .theme[$foreground_key] == $foreground
     ' "$test_root/.local/state/darkreader-theme-bridge/current.json" >/dev/null \
     || fail "Dark Reader palette drifted from Omarchy: $omarchy_slug"
+
+  # Dark themes: selected text sits on a muted tint, not the raw accent, and
+  # the per-site themes agree. White is what Dark Reader draws on a dark tint.
+  if [[ "$omarchy_mode" == dark ]]; then
+    darkreader_state="$test_root/.local/state/darkreader-theme-bridge/current.json"
+    selected=$(jq -r '.theme.selectionColor' "$darkreader_state")
+    jq -e --arg selected "$selected" \
+      'all(.customThemes[]; .theme.selectionColor == $selected)' \
+      "$darkreader_state" >/dev/null \
+      || fail "Dark Reader site themes disagree on selection: $omarchy_slug"
+    node -e '
+      const lum = (hex) => [1, 3, 5]
+        .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05)
+        / (Math.min(lum(a), lum(b)) + 0.05);
+      const [selection, background] = process.argv.slice(1);
+      const edge = ratio(selection, background);
+      if (edge < 1.15 || edge > 3 || ratio("#ffffff", selection) < 4.5) {
+        console.error({ selection, background, edge });
+        process.exit(1);
+      }
+    ' "$selected" "$omarchy_background" \
+      || fail "Dark Reader selection is glaring, invisible or unreadable: $omarchy_slug"
+  fi
 done
 
 # Unique prefixes resolve only against wallpaper-associated desktop themes.
