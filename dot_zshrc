@@ -56,6 +56,10 @@ __wezterm_osc7  # emit on shell startup too
 [[ -r ~/.config/zsh/ghostty-shell-integration.zsh ]] \
   && source ~/.config/zsh/ghostty-shell-integration.zsh
 
+# Rex-specific agent tweaks (agy full-screen mode so PgUp/PgDn scroll).
+[[ -r ~/.config/zsh/rex-agent-integration.zsh ]] \
+  && source ~/.config/zsh/rex-agent-integration.zsh
+
 # Hyprland session restore reopens each terminal in its saved directory and
 # hands back whatever was running in it. `print -z` pushes onto zsh's buffer
 # stack, so the command lands on the first prompt ready to edit or run — it is
