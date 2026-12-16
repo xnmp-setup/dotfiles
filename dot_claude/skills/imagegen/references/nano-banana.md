@@ -4,10 +4,10 @@ Use only when the user selects Nano Banana/Gemini or continues an established ta
 
 ## Credential and model discovery
 
-- Primary known keyring selector: `service=gemini-api`. Another known Google API entry is `service=gemini-cli-api-key`. Retrieve with `secret-tool lookup service <selector>`, capturing stdout within the calling process. Never display or save the secret, include it in command-line arguments, or ask for it in chat. Redact it from any provider error text.
-- If the user needs to store a key, have them run `secret-tool store --label="Gemini API key" service gemini-api` in their terminal and paste it at the password prompt.
+- Key lookup order: (1) the `GEMINI_API_KEY` environment variable if set and non-empty (the only option where `secret-tool` is unavailable, e.g. macOS/WSL); (2) the keyring selector `service=gemini-api`; (3) `service=gemini-cli-api-key`. Retrieve keyring entries with `secret-tool lookup service <selector>` (needs access to the desktop keyring; a sandbox may block it), capturing stdout within the calling process. Never display or save the secret, include it in command-line arguments, or ask for it in chat. Redact it from any provider error text. If none yield a key, stop and say so.
+- If the user needs to store a key, have them export `GEMINI_API_KEY` or run `secret-tool store --label="Gemini API key" service gemini-api` in their terminal and paste it at the password prompt.
 - Authenticate to Google using the `x-goog-api-key` header. Use `GET https://generativelanguage.googleapis.com/v1beta/models` to check accessible image models. Do not dump unrelated credentials or silently substitute a different provider.
-- Tested default within this explicitly selected provider: **Nano Banana 2.1**, model ID `gemini-nano-banana-2.1`. Nano Banana Pro is a distinct model (`gemini-3-pro-image`); Nano Banana 2 uses `gemini-3.1-flash-image`. Preserve a user's explicit choice and verify availability rather than assuming aliases are interchangeable.
+- Default within this explicitly selected provider: **Nano Banana 3**, model ID `gemini-nano-banana-3`, available to the user's key. Nano Banana Pro is a distinct model (`gemini-3-pro-image`); Nano Banana 2 uses `gemini-3.1-flash-image`. Preserve a user's explicit choice and verify availability rather than assuming aliases are interchangeable.
 
 ## REST generation
 
@@ -15,7 +15,7 @@ Submit `POST https://generativelanguage.googleapis.com/v1beta/interactions` with
 
 ```json
 {
-  "model": "gemini-nano-banana-2.1",
+  "model": "gemini-nano-banana-3",
   "input": "The saved scene description",
   "response_format": {
     "type": "image",

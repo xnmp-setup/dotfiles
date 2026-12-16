@@ -18,7 +18,7 @@ This authorization does not override sandbox or automatic approval review. When 
 OpenAI remains the default provider: use the OpenAI API for local wallpapers and the built-in tool for other raster requests under the existing defaults below. Use FLUX or Nano Banana only when the user requests that provider/model, or continues an established task with it; an unrelated new request returns to the OpenAI default. Do not silently switch providers after an error.
 
 - **FLUX / Black Forest Labs:** read [references/flux.md](references/flux.md). The tested workflow uses FLUX 3 Image and the keyring item `service=bfl`.
-- **Nano Banana / Google Gemini:** read [references/nano-banana.md](references/nano-banana.md). The tested workflow uses Nano Banana 2.1 and the keyring item `service=gemini-api`; `service=gemini-cli-api-key` is another known Gemini entry.
+- **Nano Banana / Google Gemini:** read [references/nano-banana.md](references/nano-banana.md). The default model is Nano Banana 3. The key comes from `GEMINI_API_KEY` if set, else the keyring item `service=gemini-api`; `service=gemini-cli-api-key` is another known Gemini entry.
 
 The bundled `image_gen.py` and `generate_with_keyring.py` are OpenAI-only. For an explicitly selected external provider, use its documented REST workflow instead of passing its model ID to the OpenAI CLI. The persistent Python environment also supports stdlib HTTP requests and Pillow; no provider SDK installation is needed for these REST workflows.
 
