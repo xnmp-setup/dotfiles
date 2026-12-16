@@ -7,6 +7,8 @@ test_root=$(mktemp -d /tmp/set-theme-wallpaper.XXXXXX)
 
 # shellcheck source=lib/theme-wallpaper.sh
 source "$repo_root/scripts/lib/theme-wallpaper.sh"
+# shellcheck source=lib/theme-colors.sh
+source "$repo_root/scripts/lib/theme-colors.sh"
 # shellcheck source=lib/chrome-theme.sh
 source "$repo_root/scripts/lib/chrome-theme.sh"
 
@@ -795,24 +797,23 @@ LUA
   assert_contains "$obsidian_theme" "--background-primary: $omarchy_background"
   assert_contains "$obsidian_theme" "--text-normal: $omarchy_foreground"
 
-  darkreader_mode=1
-  darkreader_background_key=darkSchemeBackgroundColor
-  darkreader_foreground_key=darkSchemeTextColor
+  darkreader_state="$test_root/.local/state/darkreader-theme-bridge/current.json"
+  # Dark Reader's scheme colours deliberately depart from the palette: it gives
+  # neutral greys their HSL saturation, so they are capped at 30% (THEMING.md).
+  # Assert the mode and the cap rather than exact equality.
   if [[ "$omarchy_mode" == light ]]; then
-    darkreader_mode=0
-    darkreader_background_key=lightSchemeBackgroundColor
-    darkreader_foreground_key=lightSchemeTextColor
+    darkreader_mode=0 darkreader_scheme=light
+  else
+    darkreader_mode=1 darkreader_scheme=dark
   fi
-  jq -e --argjson mode "$darkreader_mode" \
-    --arg background "$omarchy_background" \
-    --arg foreground "$omarchy_foreground" \
-    --arg background_key "$darkreader_background_key" \
-    --arg foreground_key "$darkreader_foreground_key" '
-      .theme.mode == $mode and
-      .theme[$background_key] == $background and
-      .theme[$foreground_key] == $foreground
-    ' "$test_root/.local/state/darkreader-theme-bridge/current.json" >/dev/null \
-    || fail "Dark Reader palette drifted from Omarchy: $omarchy_slug"
+  jq -e --argjson mode "$darkreader_mode" '.theme.mode == $mode' "$darkreader_state" >/dev/null \
+    || fail "Dark Reader mode drifted from Omarchy: $omarchy_slug"
+  for darkreader_key in "${darkreader_scheme}SchemeBackgroundColor" "${darkreader_scheme}SchemeTextColor"; do
+    darkreader_colour=$(jq -r --arg k "$darkreader_key" '.theme[$k]' "$darkreader_state")
+    [[ "$(cap_saturation "$darkreader_colour" 30 | tr A-F a-f)" \
+        == "$(norm_hex "$darkreader_colour" | tr A-F a-f)" ]] \
+      || fail "Dark Reader $darkreader_key over 30% HSL saturation: $omarchy_slug"
+  done
 
   # Dark themes: selected text sits on a muted tint, not the raw accent, and
   # the per-site themes agree. White is what Dark Reader draws on a dark tint.

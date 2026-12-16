@@ -11,3 +11,4 @@ scripts/**
 # The dock's QML tests run from the source directory (qmltestrunner), not ~/.config.
 .config/quickshell/dock/tests
 .config/quickshell/dock/tests/**
+THEMING.md

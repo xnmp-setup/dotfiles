@@ -655,6 +655,30 @@ else
   else
     sed -i "s|\"version\"\s*:\s*\"[^\"]*\"|\"version\": \"$chrome_version\"|" "$chrome_manifest"
   fi
+  # Chrome's New Tab Page derives its shortcut tiles and other elements from
+  # the toolbar/NTP background by scaling HSL lightness while keeping HSL
+  # saturation (GetContrastingColor). On a light theme a near-white tint with
+  # high HSL saturation (#F6FFF8 is 100%) became vivid tiles; dark themes
+  # barely move, so only light ones are capped (THEMING.md). Safety net only:
+  # shipped manifests already comply. Arrays keep any alpha component.
+  if command -v jq &>/dev/null && desktop_theme_is_light "$slug"; then
+    for chrome_key in toolbar ntp_background; do
+      chrome_hex=$(jq -r --arg k "$chrome_key" '.theme.colors[$k] // empty
+        | select(type == "array" and length >= 3) | .[0:3]
+        | map(floor | tostring) | join(" ")' "$chrome_manifest" 2>/dev/null) || continue
+      [[ -n "$chrome_hex" ]] || continue
+      chrome_hex=$(printf '%02x%02x%02x' $chrome_hex)
+      chrome_hex=$(cap_saturation "$chrome_hex" 30) || continue
+      tmp=$(mktemp)
+      jq --arg k "$chrome_key" \
+        --argjson r "$((16#${chrome_hex:0:2}))" \
+        --argjson g "$((16#${chrome_hex:2:2}))" \
+        --argjson b "$((16#${chrome_hex:4:2}))" \
+        '.theme.colors[$k] = [$r, $g, $b] + .theme.colors[$k][3:]' \
+        "$chrome_manifest" >"$tmp" && mv "$tmp" "$chrome_manifest" || rm -f "$tmp"
+    done
+  fi
+
   # Read the version back out: the descriptor's external_version must match the
   # packed manifest exactly or Chrome silently ignores the descriptor.
   chrome_version=$(grep -oP '"version"\s*:\s*"\K[^"]+' "$chrome_manifest" | head -1)
@@ -894,6 +918,27 @@ if [[ -f "$dr_css" ]] && command -v jq &>/dev/null; then
           }
         }' > "$dr_file"
     fi
+
+    # Dark Reader repaints neutral greys with the hue and HSL saturation of the
+    # scheme colours (light scheme: light greys take the background's, dark
+    # greys the text's; dark scheme: neutral backgrounds take the background's,
+    # neutral text the text's). A near-white tint like #F6FFF8 is ~100%
+    # saturated, so grey UI text turned neon. Cap the active pair at 30% — a
+    # safety net for generated palettes; shipped presets already comply (see
+    # THEMING.md). Runs before the selection mix and customThemes below so
+    # both inherit the capped colours.
+    if (( dr_mode == 0 )); then
+      dr_bg_key=lightSchemeBackgroundColor; dr_fg_key=lightSchemeTextColor
+    else
+      dr_bg_key=darkSchemeBackgroundColor; dr_fg_key=darkSchemeTextColor
+    fi
+    dr_cap_bg=$(cap_saturation "$(jq -r --arg k "$dr_bg_key" '.theme[$k]' "$dr_file")" 30) \
+      && dr_cap_fg=$(cap_saturation "$(jq -r --arg k "$dr_fg_key" '.theme[$k]' "$dr_file")" 30) \
+      && tmp=$(mktemp) \
+      && jq --arg bk "$dr_bg_key" --arg fk "$dr_fg_key" \
+        --arg bg "#$dr_cap_bg" --arg fg "#$dr_cap_fg" \
+        '.theme[$bk] = $bg | .theme[$fk] = $fg' \
+        "$dr_file" >"$tmp" && mv "$tmp" "$dr_file"
 
     # A full-strength accent behind selected text is glaring on a dark page, so
     # dark schemes tint the background with it instead. Applied after either

@@ -83,3 +83,37 @@ rgb_triplet() {
   h=$(norm_hex "$1")
   printf '%d, %d, %d' "$((16#${h:0:2}))" "$((16#${h:2:2}))" "$((16#${h:4:2}))"
 }
+
+# Cap a colour's HSL saturation, keeping its hue and lightness.
+#   cap_saturation <hex> <max-percent> -> hex (no '#'); returns 1 on bad input
+#
+# HSL saturation is chroma relative to the room lightness leaves, so a barely
+# tinted near-white such as #F6FFF8 already counts as 100% saturated. That is
+# harmless until a consumer transplants the saturation onto a colour of
+# different lightness — Dark Reader recolours neutral greys with its scheme
+# colours' hue and saturation, which is how #F6FFF8 turned grey text neon.
+# Channels are scaled around their midpoint, so max+min (lightness) and the
+# channel ordering ratios (hue) are unchanged. Integer-only for portability.
+cap_saturation() {
+  local h cap r g b max min sum d den dn c out=""
+  [[ "$1" =~ ^#?([[:xdigit:]]{3}|[[:xdigit:]]{6})$ && "$2" =~ ^[0-9]+$ ]] \
+    || return 1
+  h=$(norm_hex "$1"); cap="$2"
+  r=$((16#${h:0:2})); g=$((16#${h:2:2})); b=$((16#${h:4:2}))
+  max=$r; (( g > max )) && max=$g; (( b > max )) && max=$b
+  min=$r; (( g < min )) && min=$g; (( b < min )) && min=$b
+  sum=$(( max + min )); d=$(( max - min ))
+  den=$(( sum > 255 ? 510 - sum : sum ))   # 255·(1 − |2l − 1|)
+  if (( d == 0 || d * 100 <= cap * den )); then
+    echo "$h"
+    return 0
+  fi
+  dn=$(( cap * den / 100 ))
+  # Same parity as sum, so the extreme channels (sum ± dn)/2 are exact and
+  # rounding cannot nudge lightness or push saturation past the cap.
+  (( (sum - dn) % 2 == 0 )) || dn=$(( dn - 1 ))
+  for c in "$r" "$g" "$b"; do
+    out+=$(printf '%02x' $(( (sum * d + (2 * c - sum) * dn + d) / (2 * d) )))
+  done
+  echo "$out"
+}
