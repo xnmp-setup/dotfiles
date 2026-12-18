@@ -9,6 +9,23 @@ local window_model = require("window_model")
 
 local M = {}
 
+-- A window floated for the first time shrinks to this share of its tile, about
+-- the tile's centre: still where it was, but with wallpaper showing round it,
+-- so the switch to floating is visible rather than looking like nothing ran.
+M.FIRST_FLOAT_SCALE = 0.95
+
+--- Pure: `box` scaled by `scale` about its centre, in whole pixels.
+function M.shrink(box, scale)
+    local w = math.max(1, math.floor(box.w * scale + 0.5))
+    local h = math.max(1, math.floor(box.h * scale + 0.5))
+    return {
+        x = box.x + math.floor((box.w - w) / 2 + 0.5),
+        y = box.y + math.floor((box.h - h) / 2 + 0.5),
+        w = w,
+        h = h,
+    }
+end
+
 local function workspace_id(workspace)
     local id = workspace and workspace.id
     if type(id) == "number" and id > 0 then return id end
@@ -191,7 +208,10 @@ function M.new(hl, options)
         -- nary restores this photograph only when the set of windows is still
         -- identical. If one opens or closes while untiled, its normal arrival
         -- layout is retained instead of resurrecting stale structure.
-        local to_float = {}
+        -- Each window's tile box, copied before anything floats: once one
+        -- floats, the layout reflows the rest to fill the screen, and a window
+        -- floated after that would keep a full-screen box.
+        local to_float, tile_boxes = {}, {}
         for _, window in ipairs(hl.get_windows() or {}) do
             local identity = window_id(window)
             if on_workspace(window, id) and identity and window.mapped
@@ -204,6 +224,8 @@ function M.new(hl, options)
                 mode.owned[identity] = true
                 pending_tile[identity] = nil
                 to_float[#to_float + 1] = window
+                local box = copy_geometry(window)
+                tile_boxes[identity] = box and M.shrink(box, M.FIRST_FLOAT_SCALE)
             end
         end
 
@@ -217,9 +239,12 @@ function M.new(hl, options)
         for _, window in ipairs(to_float) do
             hl.dispatch(hl.dsp.window.float({ action = "on", window = window }))
         end
+        -- Where the window last floated here, else its tile shrunk about its
+        -- centre, so a first untile keeps the layout but visibly lets go.
         local saved = geometries[id] or {}
         for _, window in ipairs(to_float) do
-            local geometry = saved[window_id(window)]
+            local identity = window_id(window)
+            local geometry = saved[identity] or tile_boxes[identity]
             if geometry then
                 hl.dispatch(hl.dsp.window.resize({
                     x = geometry.w, y = geometry.h, window = window,

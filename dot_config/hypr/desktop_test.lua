@@ -1151,6 +1151,65 @@ do
     check("adoption refuses a missing window", not fresh.adopt(1, nil))
 end
 
+-- A first untile keeps each window over its own tile, shrunk about the
+-- tile's centre so the change is visible. Hyprland reflows the tiles still
+-- left as each one floats, so a box read after the first float would be full
+-- screen; every box must come from before any float.
+do
+    local ws = { id = 1 }
+    local left = window("left", "terminal", ws, 0)
+    local top_right = window("top-right", "obsidian", ws, 1)
+    local bottom_right = window("bottom-right", "explorer", ws, 2)
+    left.at, left.size = { x = 0, y = 0 }, { x = 1000, y = 1000 }
+    top_right.at, top_right.size = { x = 1000, y = 0 }, { x = 1000, y = 500 }
+    bottom_right.at, bottom_right.size = { x = 1000, y = 500 }, { x = 1000, y = 500 }
+    local all = { left, top_right, bottom_right }
+    local tiles = {}
+    for _, w in ipairs(all) do
+        tiles[w] = { x = w.at.x, y = w.at.y, w = w.size.x, h = w.size.y }
+    end
+    local hl = fake_runtime({ active = left, windows = all, workspace = ws })
+    local real_dispatch = hl.dispatch
+    hl.dispatch = function(value)
+        real_dispatch(value)
+        -- The layout reflowing what is still tiled to fill the screen.
+        if value.kind == "float" then
+            for _, w in ipairs(all) do
+                if not w.floating then w.at, w.size = { x = 0, y = 0 }, { x = 2000, y = 1000 } end
+            end
+        end
+    end
+    untiled_modes.new(hl).toggle()
+    local function shrunk_within_tile(w)
+        local t = tiles[w]
+        local cx, cy = w.at.x + w.size.x / 2, w.at.y + w.size.y / 2
+        return w.floating
+            and w.size.x < t.w and w.size.y < t.h
+            and w.at.x > t.x and w.at.y > t.y
+            and w.at.x + w.size.x < t.x + t.w and w.at.y + w.size.y < t.y + t.h
+            and math.abs(cx - (t.x + t.w / 2)) <= 1 and math.abs(cy - (t.y + t.h / 2)) <= 1
+    end
+    check("a first untile shrinks every window inside its own tile, centred",
+        shrunk_within_tile(left) and shrunk_within_tile(top_right) and shrunk_within_tile(bottom_right))
+end
+
+-- A window's saved float box wins over its tile: a re-untile puts it back
+-- exactly where it was left, unshrunk.
+do
+    local ws = { id = 1 }
+    local editor = window("editor", "editor", ws, 0)
+    editor.at, editor.size = { x = 0, y = 0 }, { x = 2000, y = 1000 }
+    local hl = fake_runtime({ active = editor, windows = { editor }, workspace = ws })
+    local untiled = untiled_modes.new(hl)
+    untiled.toggle()
+    editor.at, editor.size = { x = 300, y = 200 }, { x = 640, y = 480 }
+    untiled.toggle()
+    untiled.toggle()
+    check("a re-untile restores the window's last float box exactly",
+        editor.floating and editor.at.x == 300 and editor.at.y == 200
+        and editor.size.x == 640 and editor.size.y == 480)
+end
+
 -- Closing a float untiled mode owns reports it (for float_memory.lua), but
 -- not a window that floated on its own, nor one exposé has tiled for now.
 do
@@ -1595,9 +1654,6 @@ do
     local editor = window("hide-editor", "editor", ws, 0)
     local browser = window("hide-browser", "browser", ws, 1)
     local notes = window("hide-notes", "obsidian", ws, 2)
-    editor.at, editor.size = { x = 100, y = 100 }, { x = 700, y = 500 }
-    browser.at, browser.size = { x = 300, y = 200 }, { x = 800, y = 600 }
-    notes.at, notes.size = { x = 400, y = 150 }, { x = 600, y = 500 }
     local spec = { active = browser, windows = { editor, browser, notes }, workspace = ws }
     local hl, control = fake_runtime(spec)
     local untiled = untiled_modes.new(hl)
@@ -1613,6 +1669,10 @@ do
     })
 
     untiled.toggle()
+    -- The floating boxes the user has arranged since.
+    editor.at, editor.size = { x = 100, y = 100 }, { x = 700, y = 500 }
+    browser.at, browser.size = { x = 300, y = 200 }, { x = 800, y = 600 }
+    notes.at, notes.size = { x = 400, y = 150 }, { x = 600, y = 500 }
     control.set_active(browser)
 
     check("hide_active hides the focused window", switcher.hide_active())
