@@ -51,3 +51,71 @@ rex.set("resume.trust.agy", {
     ["--prompt-interactive"] = { action = "drop", values = 1 },
   },
 })
+
+-- Plain PageUp/PageDown scroll Rex's scrollback half a screen while a shell or
+-- Codex owns the pane, like the Ghostty/Hyprland routing; other foreground
+-- programs receive the key. Policy lives in page_scroll.lua (tested offline by
+-- page_scroll_test.lua).
+local page_scroll = require("page_scroll")
+local terminal = "com.superlogical.terminal"
+
+local function read_file(path)
+  local f = io.open(path, "r")
+  if f == nil then return nil end
+  local text = f:read("*a")
+  f:close()
+  return text
+end
+
+-- Rex sees a pty proxy such as lig as the foreground program for the pane's
+-- whole life. Ask the kernel which process group owns the proxy's inner pty:
+-- the tpgid of the proxy's first child (the shell). Needs Linux /proc; where
+-- it is missing (macOS) the proxy's name stands, and the key passes through.
+local function inner_foreground(pid)
+  local kids = read_file(("/proc/%d/task/%d/children"):format(pid, pid))
+  local child = kids and tonumber(kids:match("%d+"))
+  if child == nil then return nil end
+  local tpgid = page_scroll.tpgid_from_stat(read_file(("/proc/%d/stat"):format(child)))
+  if tpgid == nil then return nil end
+  local comm = read_file(("/proc/%d/comm"):format(tpgid))
+  return comm and comm:match("[^\n]+")
+end
+
+local function foreground_name(block_id)
+  local proc = rex.block.call(terminal, "process", { block_id = block_id })
+  local fg = proc and proc.foreground
+  if fg == nil then return nil end
+  if page_scroll.is_pty_proxy(fg.name) and tonumber(fg.pid) then
+    return inner_foreground(tonumber(fg.pid)) or fg.name
+  end
+  return fg.name
+end
+
+-- Rex 1.0.1: a key bound to a Lua function cannot queue client actions such
+-- as pane.scroll (only a named action can), and an action cannot decline its
+-- key. So the action types the key itself when the program should get it.
+-- Plain PageUp/PageDown are CSI 5~/6~ in legacy and kitty keyboard modes alike.
+local page_key_bytes = { [-1] = "\27[5~", [1] = "\27[6~" }
+
+rex.action{
+  name     = "page_key",
+  title    = "Page Key (scroll at a prompt or in Codex)",
+  args     = { direction = "integer" },
+  repeats  = true,
+  run      = function(ctx, args)
+    local direction = args.direction
+    if ctx.block_id == nil or page_key_bytes[direction] == nil then return end
+    local size = rex.block.call(terminal, "size", { block_id = ctx.block_id })
+    local lines = page_scroll.plan(
+      foreground_name(ctx.block_id), size and size.rows, direction)
+    if lines ~= nil then
+      rex.client.queue("pane.scroll", { lines = lines })
+    else
+      rex.block.call(terminal, "write",
+        { block_id = ctx.block_id, data = page_key_bytes[direction] })
+    end
+  end,
+}
+
+rex.bind("pageup", "page_key", { direction = -1 })
+rex.bind("pagedown", "page_key", { direction = 1 })

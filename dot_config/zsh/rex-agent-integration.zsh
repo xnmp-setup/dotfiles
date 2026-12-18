@@ -1,8 +1,8 @@
 # Rex-specific agent tweaks. Rex (TERM_PROGRAM=rex) passes plain PageUp/PageDown
-# straight to the foreground program; rex-rune has no per-program key routing
-# like the Ghostty/Hyprland and WezTerm setups. Claude Code and Codex handle the
-# keys themselves, but agy's default inline renderer leaves its transcript in
-# terminal scrollback and ignores them. Its full-screen (altscreen) renderer
+# straight to the foreground program, except at a shell prompt and in Codex,
+# where ~/.config/rex/init.lua scrolls Rex's scrollback instead. Claude Code
+# handles the keys itself, but agy's default inline renderer leaves its
+# transcript in terminal scrollback and ignores them. Its full-screen (altscreen) renderer
 # owns a scrollable conversation viewport where PgUp/PgDn page through history,
 # so use that inside Rex only.
 #
