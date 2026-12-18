@@ -59,36 +59,10 @@ rex.set("resume.trust.agy", {
 local page_scroll = require("page_scroll")
 local terminal = "com.superlogical.terminal"
 
-local function read_file(path)
-  local f = io.open(path, "r")
-  if f == nil then return nil end
-  local text = f:read("*a")
-  f:close()
-  return text
-end
-
--- Rex sees a pty proxy such as lig as the foreground program for the pane's
--- whole life. Ask the kernel which process group owns the proxy's inner pty:
--- the tpgid of the proxy's first child (the shell). Needs Linux /proc; where
--- it is missing (macOS) the proxy's name stands, and the key passes through.
-local function inner_foreground(pid)
-  local kids = read_file(("/proc/%d/task/%d/children"):format(pid, pid))
-  local child = kids and tonumber(kids:match("%d+"))
-  if child == nil then return nil end
-  local tpgid = page_scroll.tpgid_from_stat(read_file(("/proc/%d/stat"):format(child)))
-  if tpgid == nil then return nil end
-  local comm = read_file(("/proc/%d/comm"):format(tpgid))
-  return comm and comm:match("[^\n]+")
-end
-
 local function foreground_name(block_id)
   local proc = rex.block.call(terminal, "process", { block_id = block_id })
   local fg = proc and proc.foreground
-  if fg == nil then return nil end
-  if page_scroll.is_pty_proxy(fg.name) and tonumber(fg.pid) then
-    return inner_foreground(tonumber(fg.pid)) or fg.name
-  end
-  return fg.name
+  return fg and fg.name
 end
 
 -- Rex 1.0.1: a key bound to a Lua function cannot queue client actions such

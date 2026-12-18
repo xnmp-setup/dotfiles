@@ -1,5 +1,5 @@
 # Colour arithmetic shared by the theme generators that read Ghostty theme
-# files (starship-theme.sh, lig-theme.sh), as awk source in
+# files (starship-theme.sh), as awk source in
 # $awk_colour_functions. Prepend it to an awk program:
 #   awk -v mode=... "$awk_colour_functions"'  ...program...' file
 # Plain POSIX awk (no gawk strtonum) so it runs on macOS as well.

@@ -13,32 +13,8 @@ M.scrollers = {
   codex = true,
 }
 
--- Programs that run the shell on a pty of their own, so the terminal only ever
--- sees them in the foreground. The real foreground program is the one in
--- charge of the inner pty. lig: IDE-style autocomplete (~/.local/bin/lig).
-M.pty_proxies = { lig = true }
-
 local function base_name(name)
   return (name:gsub("^%-", "")) -- login shells report argv0 as "-zsh"
-end
-
-function M.is_pty_proxy(name)
-  return type(name) == "string" and M.pty_proxies[base_name(name)] == true
-end
-
--- The tpgid (foreground process group of the process's controlling terminal)
--- from the text of /proc/<pid>/stat, or nil. The command name in field 2 may
--- contain spaces and parentheses, so fields are counted after its last ")".
-function M.tpgid_from_stat(stat)
-  if type(stat) ~= "string" then return nil end
-  local rest = stat:match("^%d+ %(.*%) (.*)$")
-  if rest == nil then return nil end
-  local fields = {}
-  for field in rest:gmatch("%S+") do fields[#fields + 1] = field end
-  -- rest starts at field 3 (state); tpgid is field 8.
-  local tpgid = tonumber(fields[6])
-  if tpgid == nil or tpgid <= 0 then return nil end
-  return tpgid
 end
 
 -- Returns the signed number of lines to scroll (negative is up), or nil to

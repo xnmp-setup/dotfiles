@@ -37,3 +37,11 @@ Documents/Inbox/SOUL.md
 .config/zsh/ghostty-command-pulse.zsh
 .config/ghostty/shaders/command-line-flash.glsl
 .config/ghostty/shaders/window-flash.glsl
+
+# lig (IDE-style completion popup) was removed: its pty proxy hid every shell
+# and agent from Rex, so Rex could neither resume programs nor restore panes
+# cleanly. Its config here was generated, and the binary came from lig's own
+# release installer into ~/.local/bin (brew or Nix installs are left alone).
+.config/lig
+.local/bin/lig
+.config/zsh/lig-theme.zsh

@@ -2,7 +2,7 @@
 # terminal theme.
 #
 # Claude Code draws on the terminal's own background, so the colours come
-# from the Ghostty theme file, as the Starship and lig generators' do. The
+# from the Ghostty theme file, as the Starship generator does. The
 # theme is a built-in base ("dark" or "light", from the theme mode) plus
 # overrides; only the user-message background is overridden, so the person's
 # prompts stand out from the replies around them.
