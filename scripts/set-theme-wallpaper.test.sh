@@ -93,7 +93,7 @@ grep -Fq -- '--background-secondary-alt: #2a2a37;' \
 # entries that leave individual applications on the previous theme.
 omarchy_themes=(
   kanagawa tokyo-night hackerman ethereal flexoki-light ayu-light osaka-jade artzen
-  infernium-dark mapquest sakura sunset catppuccin-lavender rapture-light-lagoon rose-pine-dawn
+  infernium-dark mapquest sakura sunset catppuccin-lavender rapture-light-lagoon teal-lagoon rose-pine-dawn
 )
 for omarchy_slug in "${omarchy_themes[@]}"; do
   omarchy_title=${theme_titles[$omarchy_slug]:-}
@@ -194,6 +194,7 @@ mkdir -p "$test_root/.config/hypr" \
   "$test_root/bin"
 touch "$test_root/Pictures/Wallpaper/planet_with_sunrise.png"
 touch "$test_root/Pictures/Wallpaper/rapture-light-lagoon-tropical-reef.png"
+touch "$test_root/Pictures/Wallpaper/teal-lagoon.png"
 touch "$test_root/Pictures/Wallpaper/custom.photo.jpg"
 touch "$test_root/Pictures/Wallpaper/omarchy-kanagawa.jpg"
 touch "$test_root/Pictures/Wallpaper/tokyo-night-cyberpunk-megastructure-3440x1440.png"
@@ -493,7 +494,7 @@ mv "$test_root/ethereal.css.missing" \
 
 desktop_themes=$(HOME="$test_root" bash "$repo_root/scripts/set-theme.sh" --list-desktop-themes)
 light_themes=$(HOME="$test_root" bash "$repo_root/scripts/set-theme.sh" --list-light-desktop-themes)
-[[ "$light_themes" == $'ayu-light\ncatppuccin-lavender\nflexoki-light\nmapquest\nrapture-light-lagoon' ]] \
+[[ "$light_themes" == $'ayu-light\ncatppuccin-lavender\nflexoki-light\nmapquest\nrapture-light-lagoon\nteal-lagoon' ]] \
   || fail "light theme listing must include complete light themes using metadata, not names"
 mv "$test_root/.config/tauri-explorer/themes/mapquest.css" "$test_root/mapquest.css.missing"
 incomplete_light_themes=$(HOME="$test_root" bash "$repo_root/scripts/set-theme.sh" --list-light-desktop-themes)
@@ -682,6 +683,7 @@ jq -e '.enabled == true and .theme.mode == 0 and
 # wallpaper and palette, and classifies every light theme correctly.
 omarchy_cases=(
   'rapture-light-lagoon|Rapture Light Lagoon|light|rapture-light-lagoon-tropical-reef.png|#14758f|#f0f9fd|#223d50|#c7e9f4'
+  'teal-lagoon|Teal Lagoon|light|teal-lagoon.png|#0e7a73|#edf7f4|#1d3a37|#bde6dc'
   'kanagawa|Kanagawa|dark|omarchy-kanagawa.jpg|#7e9cd8|#1f1f28|#dcd7ba|#363646'
   'tokyo-night|Tokyo Night|dark|tokyo-night-cyberpunk-megastructure-3440x1440.png|#7aa2f7|#1a1b26|#a9b1d6|#292e42'
   'hackerman|Hackerman|dark|hackerman-phosphor-rift-3440x1440.png|#82fb9c|#0b0c16|#ddf7ff|#1f253a'
@@ -758,6 +760,7 @@ local expected_opacity = mode == 'light' and '0.87 0.87' or '0.93 0.93'
 assert(theme.window_opacity(0.93) == expected_opacity, 'window opacity must follow the new mode')
 local focused = {
   ['rapture-light-lagoon'] = { '007fc4', '005ca8' },
+  ['teal-lagoon'] = { '00968c', '0b6f8a' },
   ['catppuccin-lavender'] = { '8554ce', 'b452a3' },
 }
 local gradient = theme.active_gradient()

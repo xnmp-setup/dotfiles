@@ -1,0 +1,62 @@
+/** Teal Lagoon — sea-foam surfaces, deep-lagoon ink, and turquoise accents. */
+[data-theme="teal-lagoon"] {
+  color-scheme: light;
+  --theme-name: "Teal Lagoon";
+  --theme-description: "Sea-foam lagoon surfaces with turquoise accents";
+  --theme-order: 41;
+  --accent: #0e7a73;
+  --accent-light: #10706a;
+  --accent-dark: #0b615c;
+  --text-primary: #1d3a37;
+  --text-secondary: #4b6a65;
+  --text-tertiary: #4b6a65;
+  --text-on-accent: #edf7f4;
+  --background-solid: #edf7f4;
+  --background-mica: #edf7f4;
+  --background-acrylic: #edf7f4;
+  --background-card: #ddefea;
+  --background-card-secondary: #cfe7e1;
+  /* Opaque surfaces for compositor tabs and native greeter controls. */
+  --desktop-surface: #ddefea;
+  --desktop-border: #b2d7ce;
+  /* Saturated compositor focus, separate from quieter application accents. */
+  --desktop-focus: #00968c;
+  --desktop-focus-secondary: #0b6f8a;
+  --desktop-focus-width: 3;
+  --miller-bg: #ddefea;
+  --content-bg: #edf7f4;
+  --surface-stroke: rgba(178, 215, 206, 0.7);
+  --surface-stroke-flyout: rgba(178, 215, 206, 0.85);
+  --divider: rgba(178, 215, 206, 0.55);
+  --control-fill: rgba(14, 122, 115, 0.06);
+  --control-fill-secondary: rgba(14, 122, 115, 0.1);
+  --control-fill-tertiary: rgba(14, 122, 115, 0.04);
+  --control-fill-disabled: rgba(14, 122, 115, 0.025);
+  --subtle-fill: transparent;
+  --subtle-fill-secondary: rgba(14, 122, 115, 0.1);
+  --subtle-fill-tertiary: rgba(14, 122, 115, 0.05);
+  --control-stroke: rgba(178, 215, 206, 0.8);
+  --control-stroke-secondary: rgba(178, 215, 206, 0.55);
+  --address-bar-bg: rgba(14, 122, 115, 0.06);
+  --address-bar-stroke: rgba(178, 215, 206, 0.75);
+  --address-bar-highlight: rgba(14, 122, 115, 0.03);
+  --address-bar-bg-hover: rgba(14, 122, 115, 0.1);
+  --address-bar-stroke-hover: rgba(75, 106, 101, 0.8);
+  --focus-stroke-outer: #0e7a73;
+  --focus-stroke-inner: #edf7f4;
+  --system-critical: #b44a3a;
+  --system-success: #3a7a35;
+  --system-caution: #8f6719;
+  --shadow-flyout: 0 8px 24px rgba(29, 58, 55, 0.16), 0 2px 8px rgba(29, 58, 55, 0.1);
+  --shadow-dialog: 0 32px 64px rgba(29, 58, 55, 0.2), 0 4px 24px rgba(29, 58, 55, 0.12);
+  --shadow-tooltip: 0 4px 12px rgba(29, 58, 55, 0.14);
+  --shadow-card: 0 1px 4px rgba(29, 58, 55, 0.1), 0 0 1px rgba(29, 58, 55, 0.08);
+  --shadow-subtle: 0 1px 2px rgba(29, 58, 55, 0.08);
+  --mica-overlay: linear-gradient(170deg, rgba(14, 122, 115, 0.025), transparent 45%, rgba(58, 122, 53, 0.02));
+  --sidebar-opacity: 1;
+  --toolbar-opacity: 1;
+  --content-opacity: 1;
+  --titlebar-opacity: 1;
+  --statusbar-opacity: 1;
+  --icon-folder: #0e7a73;
+}

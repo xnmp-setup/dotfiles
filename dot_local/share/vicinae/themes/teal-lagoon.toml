@@ -1,0 +1,29 @@
+[meta]
+version = 1
+name = "Teal Lagoon"
+description = "Sea-foam lagoon surfaces with turquoise accents"
+variant = "light"
+
+[colors.core]
+background = "#edf7f4"
+foreground = "#1d3a37"
+secondary_background = "#ddefea"
+border = "#b2d7ce"
+accent = "#0e7a73"
+
+[colors.accents]
+blue = "#2f68a3"
+green = "#3a7a35"
+magenta = "#a5487a"
+orange = "#8f6719"
+purple = "#a5487a"
+red = "#b44a3a"
+yellow = "#8f6719"
+cyan = "#0e7a73"
+
+[colors.list.item.selection]
+background = { name = "#bde6dc", opacity = 0.9 }
+secondary_background = "#cfe7e1"
+
+[colors.list.item.hover]
+background = { name = "#b2d7ce", opacity = 0.45 }

@@ -103,6 +103,11 @@
         "path": "./themes/rapture-light-lagoon-color-theme.json"
       },
       {
+        "label": "Teal Lagoon",
+        "uiTheme": "vs",
+        "path": "./themes/teal-lagoon-color-theme.json"
+      },
+      {
         "label": "Rose Pine Dawn",
         "uiTheme": "vs",
         "path": "./themes/rose-pine-dawn-color-theme.json"

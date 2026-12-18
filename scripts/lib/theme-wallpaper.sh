@@ -10,6 +10,7 @@ declare -A theme_wallpapers=(
   [cosmic-dusk]="planet_with_sunrise.png"
   [rapture]="lagoon-fantasy-flux-3-3440x1440.png"
   [rapture-light-lagoon]="rapture-light-lagoon-tropical-reef.png"
+  [teal-lagoon]="teal-lagoon.png"
   [nord]="wp10368836-mac-os-yosemite-wallpapers.jpg"
   [ayu-mirage]="dark-mountain-golden-sunset-3440x1440.png"
   [horizon-dark]="starry-sky-desert-rocks.png"
@@ -46,6 +47,7 @@ declare -A theme_titles=(
 # names they cannot resolve.
 declare -A locally_managed_desktop_themes=(
   [rapture-light-lagoon]=1
+  [teal-lagoon]=1
   [catppuccin-lavender]=1
   [catppuccin-latte]=1
   [kanagawa]=1
