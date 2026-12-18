@@ -20,6 +20,7 @@ for _, module in ipairs({
     "display_mirror",
     "expose",
     "untiled_mode",
+    "float_memory",
     "floating_snap",
     "mission_control",
     "wezterm_launcher",
@@ -533,14 +534,37 @@ hl.window_rule({ name = "thunar-dialog-center", match = { class = "[Tt]hunar", t
 -- outside a Hyprland session the path is nil and the state is memory-only.
 local state_store = require("state_store")
 local untiled_state_path = state_store.instance_path("untiled_mode")
+-- Last-closed float positions per app outlive the compositor, so they go under
+-- $XDG_STATE_HOME rather than the instance's runtime dir. Unwritable or absent
+-- state dir: positions are remembered until the next reload only.
+local float_memory_path = require("float_memory").default_path()
+if float_memory_path then
+    local directory = float_memory_path:match("^(.*)/")
+    hl.exec_cmd(("mkdir -p '%s'"):format((directory:gsub("'", [['\'']]))))
+end
+local snap_cells = require("floating_snap")
+local float_memory = require("float_memory").new(hl, {
+    geometry = function(monitor) return snap_cells.live_geometry(hl, monitor) end,
+    cell_to_box = snap_cells.cell_to_box,
+    box_to_cell = snap_cells.box_to_cell,
+    load = function() return state_store.load(float_memory_path) end,
+    save = function(memory) state_store.save(float_memory_path, memory) end,
+})
 untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
     arrange_layout = function(id, rects) return nary.arrange(nary.space(id), rects) end,
     state = state_store.load(untiled_state_path) or {},
     persist = function(state) state_store.save(untiled_state_path, state) end,
-    -- New windows open top-centre (the Ctrl+Cmd+Up spot), not full screen.
-    place_new = floating_snap.place_top_centre,
+    -- New windows reopen where their app was last closed (float_memory.lua),
+    -- else top-centre (the Ctrl+Cmd+Up spot), not full screen.
+    place_new = function(window)
+        return float_memory.place(window) or floating_snap.place_top_centre(window)
+    end,
+    closing = float_memory.closing,
 })
+hl.on("window.class", function(window)
+    if untiled.owns(window) then float_memory.renamed(window) end
+end)
 -- F1 on an untiled workspace spreads its floats like macOS Mission Control
 -- rather than tiling them; see mission_control.lua.
 local mission_control = require("mission_control").new(hl, {

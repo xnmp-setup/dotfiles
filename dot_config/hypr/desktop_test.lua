@@ -1151,6 +1151,36 @@ do
     check("adoption refuses a missing window", not fresh.adopt(1, nil))
 end
 
+-- Closing a float untiled mode owns reports it (for float_memory.lua), but
+-- not a window that floated on its own, nor one exposé has tiled for now.
+do
+    local ws = { id = 1 }
+    local editor = window("editor", "editor", ws, 0)
+    local dialog = window("dialog", "dialog", ws, 1)
+    dialog.floating = true
+    local closed = {}
+    local hl, control = fake_runtime({ active = editor, windows = { editor, dialog }, workspace = ws })
+    local untiled = untiled_modes.new(hl, {
+        closing = function(w) closed[#closed + 1] = w.class end,
+    })
+    untiled.toggle()
+    control.emit("window.close", dialog)
+    control.emit("window.close", editor)
+    check("closing an owned float is reported, a dialog is not",
+        #closed == 1 and closed[1] == "editor")
+
+    local tiled_now = window("tiled-now", "terminal", ws, 2)
+    local hl2, control2 = fake_runtime({ active = tiled_now, windows = { tiled_now }, workspace = ws })
+    closed = {}
+    local suspended = untiled_modes.new(hl2, {
+        closing = function(w) closed[#closed + 1] = w.class end,
+    })
+    suspended.toggle()
+    suspended.begin_selection()
+    control2.emit("window.close", tiled_now)
+    check("a window exposé tiled is not reported", #closed == 0)
+end
+
 -- Super+F1 trusts the screen: windows floating without any recorded
 -- ownership (a restart, or moved in already floating) still tile.
 do

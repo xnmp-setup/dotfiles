@@ -33,6 +33,8 @@ end
 ---     whole Lua state on `hyprctl reload`, package.loaded included),
 ---   place_new = function(window): position a window this mode floated as it
 ---     opened; without it the float keeps its tile's (often full-screen) box,
+---   closing = function(window): a window this mode floated is closing while
+---     still floating (not while exposé has it tiled), e.g. to remember where,
 --- }
 --- `hyprctl reload` builds a new controller while the windows it floated stay
 --- floating. Nothing on screen tells those apart from windows that float on
@@ -364,6 +366,10 @@ function M.new(hl, options)
     on("window.close", function(window)
         local identity = window_id(window)
         if not identity then return end
+        local _, mode = owner_of(identity)
+        if options.closing and mode and not mode.suspended and window.floating then
+            pcall(options.closing, window)
+        end
         pending_tile[identity] = nil
         forget(identity)
         for _, mode in pairs(modes) do mode.owned[identity] = nil end
