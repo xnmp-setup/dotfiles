@@ -15,7 +15,7 @@ Options:
   -m MODEL      model to use, e.g. gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna
                 (default: codex's configured default; run `codex` interactively
                 and use /model to see what your account offers)
-  -e EFFORT     reasoning effort: minimal | low | medium | high | xhigh
+  -e EFFORT     reasoning effort: minimal | low | medium | high | xhigh | max | ultra
                 (default: codex's configured default). Higher effort thinks
                 longer and costs more; use high/xhigh for hard review or
                 research tasks, minimal/low for quick mechanical ones.
@@ -93,9 +93,9 @@ done
 shift $((OPTIND - 1))
 
 case "$effort" in
-  ""|minimal|low|medium|high|xhigh) ;;
+  ""|minimal|low|medium|high|xhigh|max|ultra) ;;
   *)
-    echo "error: invalid -e effort '$effort' (expected: minimal | low | medium | high | xhigh)" >&2
+    echo "error: invalid -e effort '$effort' (expected: minimal | low | medium | high | xhigh | max | ultra)" >&2
     exit 2
     ;;
 esac

@@ -20,7 +20,7 @@ Options:
 
 - `-m MODEL` — model override (e.g. `gpt-5.6-sol`, `gpt-5.6-terra`,
   `gpt-5.6-luna`). Omit for Codex's configured default.
-- `-e EFFORT` — reasoning effort: `minimal` | `low` | `medium` | `high` | `xhigh`.
+- `-e EFFORT` — reasoning effort: `minimal` | `low` | `medium` | `high` | `xhigh` | `max` | `ultra` (max/ultra on models that offer them).
   Omit for Codex's default. Pick by task difficulty: `high`/`xhigh` for hard
   review, debugging, or research; `minimal`/`low` for quick mechanical tasks.
   Higher effort is slower and costs more, and not every model supports every
