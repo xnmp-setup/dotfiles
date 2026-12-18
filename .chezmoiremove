@@ -45,3 +45,6 @@ Documents/Inbox/SOUL.md
 .config/lig
 .local/bin/lig
 .config/zsh/lig-theme.zsh
+
+# zsh-autocomplete was tried and dropped for fzf-tab (see .chezmoiexternal.toml).
+.oh-my-zsh/custom/plugins/zsh-autocomplete

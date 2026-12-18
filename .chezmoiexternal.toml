@@ -73,3 +73,11 @@
     type = "file"
     url = "https://raw.githubusercontent.com/fdidron/omarchy-ayu-light-theme/fca0566c4e34c750fa4c09174927d4fae17a9785/backgrounds/1-space-bullet.jpg"
     checksum.sha256 = "40da997c0bc8743205aa6afee7719bb750d7d8e51d8bcb80dae26c3babc292bd"
+
+# fzf-tab: Tab completion in an fzf popup (wired in dot_zshrc after compinit).
+# Runs inside zsh's line editor, so Rex still sees the shell and its programs.
+# dot_zshrc skips it when the clone or fzf is missing.
+[".oh-my-zsh/custom/plugins/fzf-tab"]
+    type = "git-repo"
+    url = "https://github.com/Aloxaf/fzf-tab.git"
+    refreshPeriod = "168h"

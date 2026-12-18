@@ -162,6 +162,44 @@ unset _zcompdump _dump_stale
 
 autoload -U +X bashcompinit && bashcompinit
 
+# --- Completion add-ons (each optional) ---
+# Both run inside zsh's line editor, unlike pty-wrapping tools (lig,
+# inshellisense, Amazon Q) that hide the shell's programs from the terminal.
+#
+# carapace (carapace.sh): flag/subcommand specs for ~1000 CLIs. Installed per
+# machine (AUR carapace-bin, nixpkgs carapace, brew carapace), not by this
+# repo. It registers completions only for commands it knows; the rest keep
+# zsh's own. Absent -> zsh's completions alone.
+if (( $+commands[carapace] )); then
+  source <(carapace _carapace zsh)
+fi
+
+# fzf-tab: Tab opens the candidates in fzf. Cloned by .chezmoiexternal.toml.
+# Must load after compinit and before plugins that wrap ZLE widgets
+# (autosuggestions, syntax-highlighting). Missing clone or fzf -> the plain
+# `menu select` set above.
+_fzf_tab=~/.oh-my-zsh/custom/plugins/fzf-tab/fzf-tab.plugin.zsh
+if [[ -r $_fzf_tab ]] && (( $+commands[fzf] )); then
+  zstyle ':completion:*' menu no                      # fzf-tab replaces the menu
+  zstyle ':completion:*:descriptions' format '[%d]'   # becomes fzf-tab's group headers
+  zstyle ':completion:*:git-checkout:*' sort false    # keep git's recency order
+  zstyle ':fzf-tab:*' switch-group '<' '>'
+  # Seed fzf's query from the candidates' shared prefix only, not the typed
+  # word (fzf-tab's default `prefix input first`). carapace completes paths
+  # with the full value (dot_claude/agents/) but shows the basename (agents/),
+  # so the typed `dot_claude/` became a query no shown candidate matched.
+  zstyle ':fzf-tab:*' query-string prefix first
+  # Open fzf on the first Tab. With menu_complete off, zsh asks for the
+  # matches' shared prefix first (git ch -> git che) and fzf-tab only inserts
+  # it, so the popup took a second Tab.
+  setopt menu_complete
+  if (( $+commands[eza] )); then
+    zstyle ':fzf-tab:complete:(cd|z|pushd):*' fzf-preview 'eza -1 --color=always -- $realpath'
+  fi
+  source $_fzf_tab
+fi
+unset _fzf_tab
+
 # --- Key bindings ---
 bindkey -e
 if (( ${+terminfo[smkx]} )) && (( ${+terminfo[rmkx]} )); then
