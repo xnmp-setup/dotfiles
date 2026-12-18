@@ -11,7 +11,7 @@ Item {
     id: icon
 
     required property string key
-    required property var info       // { name, icon, iconScale, pinnable, windowCount, focused, pinned }
+    required property var info       // { name, icon, iconAdjust, pinnable, windowCount, focused, pinned }
     required property var colors
     required property var host
     required property int iconSize
@@ -65,17 +65,21 @@ Item {
             id: image
 
             anchors.centerIn: parent
-            width: DockModel.iconPixels(icon.iconSize, icon.info ? icon.info.iconScale : 1)
+            readonly property var fitOffset: icon.host.iconFit.offsetFor(String(source), width)
+            anchors.horizontalCenterOffset: fitOffset.x
+            anchors.verticalCenterOffset: fitOffset.y
+            width: DockModel.iconPixels(icon.iconSize, icon.host.iconFit.scaleFor(String(source)) * (icon.info ? icon.info.iconAdjust : 1))
             height: width
             visible: status === Image.Ready
             source: icon.info ? icon.info.icon : ""
-            readonly property int decodePixels: DockModel.decodePixels(String(source), width, Screen.devicePixelRatio)
+            readonly property int decodePixels: DockModel.decodePixels(width, Screen.devicePixelRatio)
 
             sourceSize: Qt.size(decodePixels, decodePixels)
             fillMode: Image.PreserveAspectFit
             smooth: true
             mipmap: true
             asynchronous: true
+            onStatusChanged: if (status === Image.Ready) icon.host.iconFit.measure(String(source))
             layer.enabled: true
             layer.effect: MultiEffect {
                 shadowEnabled: true

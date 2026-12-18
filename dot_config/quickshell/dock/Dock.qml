@@ -25,6 +25,8 @@ PanelWindow {
     required property bool shown
 
     readonly property var colors: theme.colors
+    // How much to scale each icon so its artwork fills the box like the rest.
+    readonly property IconFit iconFit: iconFitItem
 
     // Geometry, in px.
     readonly property int iconSize: 40
@@ -411,11 +413,14 @@ PanelWindow {
 
         Image {
             anchors.centerIn: parent
-            width: DockModel.iconPixels(dock.iconSize, ghost.info ? ghost.info.iconScale : 1)
+            readonly property var fitOffset: dock.iconFit.offsetFor(String(source), width)
+            anchors.horizontalCenterOffset: fitOffset.x
+            anchors.verticalCenterOffset: fitOffset.y
+            width: DockModel.iconPixels(dock.iconSize, dock.iconFit.scaleFor(String(source)) * (ghost.info ? ghost.info.iconAdjust : 1))
             height: width
             source: ghost.info ? ghost.info.icon : ""
-            sourceSize: Qt.size(DockModel.decodePixels(String(source), width, Screen.devicePixelRatio),
-                                DockModel.decodePixels(String(source), width, Screen.devicePixelRatio))
+            sourceSize: Qt.size(DockModel.decodePixels(width, Screen.devicePixelRatio),
+                                DockModel.decodePixels(width, Screen.devicePixelRatio))
             smooth: true
             mipmap: true
             layer.enabled: true
@@ -561,5 +566,9 @@ PanelWindow {
             height: 1
             color: dock.theme.light ? Qt.alpha("#000000", 0.08) : Qt.alpha("#ffffff", 0.09)
         }
+    }
+
+    IconFit {
+        id: iconFitItem
     }
 }

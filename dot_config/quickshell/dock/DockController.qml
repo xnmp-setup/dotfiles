@@ -57,8 +57,12 @@ Scope {
         return key;
     }
 
+    function overrideFor(entry: var, appId: string): string {
+        return DockModel.iconOverride([entry ? entry.id : "", entry ? entry.icon : "", appId]);
+    }
+
     function iconFor(entry: var, appId: string): string {
-        const override = DockModel.iconOverride([entry ? entry.id : "", entry ? entry.icon : "", appId]);
+        const override = root.overrideFor(entry, appId);
         if (override)
             return Qt.resolvedUrl("icons/" + override);
         const candidates = [entry ? entry.icon : "", appId, appId.toLowerCase()];
@@ -75,14 +79,15 @@ Scope {
     }
 
     // What an icon draws for `key`: its display name, icon path ("" draws a
-    // lettered tile) and whether it can be pinned.
+    // lettered tile), any optical correction on top of its measured size, and
+    // whether it can be pinned.
     function describe(key: string): var {
         const entry = root.entryFor(key);
         const appId = key.startsWith("app:") ? key.slice(4) : key;
         return {
             name: entry && entry.name ? entry.name : appId,
             icon: root.iconFor(entry, appId),
-            iconScale: DockModel.iconScale(entry && entry.icon ? entry.icon : appId),
+            iconAdjust: DockModel.overrideAdjust(root.overrideFor(entry, appId)),
             pinnable: entry !== null
         };
     }

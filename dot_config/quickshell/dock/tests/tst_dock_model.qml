@@ -185,15 +185,112 @@ TestCase {
 
     // ---- theme -------------------------------------------------------
 
-    function test_full_bleed_round_icons_are_shrunk_others_untouched(): void {
-        verify(DockModel.iconScale("google-chrome") < 1);
-        verify(DockModel.iconScale("google-chrome") > 0.5);
-        compare(DockModel.iconScale("obsidian"), 1);
-        compare(DockModel.iconScale(""), 1);
-        compare(DockModel.iconScale(null), 1);
-        compare(DockModel.iconScale(undefined), 1);
-        compare(DockModel.iconScale("toString"), 1);
-        compare(DockModel.iconScale("__proto__"), 1);
+    // An RGBA image `size` px square, opaque where `inside(x, y)` holds.
+    function image(size: int, inside: var): var {
+        const data = new Array(size * size * 4).fill(0);
+        for (let y = 0; y < size; y++)
+            for (let x = 0; x < size; x++)
+                if (inside(x, y))
+                    data[(y * size + x) * 4 + 3] = 255;
+        return { width: size, height: size, data: data };
+    }
+
+    function test_edge_to_edge_icons_shrink_to_the_common_fill(): void {
+        const full = DockModel.iconBounds(image(20, () => true));
+        compare(full.width, 1);
+        compare(full.height, 1);
+        compare(DockModel.fitScale(full), DockModel.ICON_FILL);
+    }
+
+    function test_padded_icons_grow_until_their_artwork_fills_the_same_size(): void {
+        // A 15px tile in 20px: three quarters of the canvas.
+        const bounds = DockModel.iconBounds(image(20, (x, y) => x >= 3 && x < 18 && y >= 3 && y < 18));
+        compare(bounds.width, 0.75);
+        verify(DockModel.fitScale(bounds) > 1);
+        fuzzyCompare(DockModel.fitScale(bounds) * bounds.width, DockModel.ICON_FILL, 1e-9);
+    }
+
+    function test_circles_and_squares_of_equal_width_get_equal_scale(): void {
+        const square = DockModel.iconBounds(image(40, () => true));
+        const circle = DockModel.iconBounds(image(40, (x, y) => (x - 19.5) ** 2 + (y - 19.5) ** 2 <= 400));
+        compare(DockModel.fitScale(circle), DockModel.fitScale(square));
+    }
+
+    function test_the_longer_side_decides_so_tall_art_never_overflows(): void {
+        const tall = DockModel.iconBounds(image(20, (x, y) => x >= 6 && x < 14));
+        compare(tall.width, 0.4);
+        compare(tall.height, 1);
+        compare(DockModel.fitScale(tall), DockModel.ICON_FILL);
+    }
+
+    function test_faint_shadows_do_not_count_as_artwork(): void {
+        const img = image(20, (x, y) => x >= 5 && x < 15 && y >= 5 && y < 15);
+        for (let i = 0; i < 20 * 20; i++)
+            if (img.data[i * 4 + 3] === 0)
+                img.data[i * 4 + 3] = 30;
+        compare(DockModel.iconBounds(img).width, 0.5);
+    }
+
+    function test_a_soft_drop_shadow_below_the_tile_is_not_part_of_it(): void {
+        // A tile on rows 0-14 with a fading shadow (alpha 100) on rows 15-19.
+        const img = image(20, (x, y) => y < 15);
+        for (let y = 15; y < 20; y++)
+            for (let x = 0; x < 20; x++)
+                img.data[(y * 20 + x) * 4 + 3] = 100;
+        const bounds = DockModel.iconBounds(img);
+        compare(bounds.height, 0.75);
+        compare(bounds.width, 1);
+    }
+
+    function test_off_centre_artwork_is_shifted_back_to_centre(): void {
+        // A 10px tile in the bottom-right quarter of 20px: centre at (15, 15).
+        const bounds = DockModel.iconBounds(image(20, (x, y) => x >= 10 && y >= 10));
+        compare(bounds.x, 0.25);
+        compare(bounds.y, 0.25);
+        const offset = DockModel.fitOffset(bounds, 40);
+        compare(offset.x, -10);
+        compare(offset.y, -10);
+    }
+
+    function test_centred_artwork_and_unknown_bounds_stay_put(): void {
+        const centred = DockModel.fitOffset(DockModel.iconBounds(image(20, (x, y) => x >= 5 && x < 15 && y >= 5 && y < 15)), 40);
+        compare(centred.x, 0);
+        compare(centred.y, 0);
+        compare(DockModel.fitOffset(null, 40).x, 0);
+        compare(DockModel.fitOffset({ x: NaN, y: undefined }, 40).y, 0);
+        compare(DockModel.fitOffset({ x: 0.2, y: 0.2 }, NaN).x, 0);
+    }
+
+    function test_offsets_are_whole_pixels(): void {
+        const offset = DockModel.fitOffset({ x: 0.013, y: -0.037 }, 35);
+        compare(offset.x, 0);
+        compare(offset.y, 1);
+    }
+
+    function test_only_listed_override_files_get_an_optical_adjustment(): void {
+        verify(DockModel.overrideAdjust("com.mitchellh.ghostty.png") > 1);
+        compare(DockModel.overrideAdjust("obsidian.png"), 1);
+        compare(DockModel.overrideAdjust(""), 1);
+        compare(DockModel.overrideAdjust(null), 1);
+        compare(DockModel.overrideAdjust("toString"), 1);
+        compare(DockModel.overrideAdjust("__proto__"), 1);
+    }
+
+    function test_tiny_art_is_capped_rather_than_blown_up(): void {
+        const dot = DockModel.iconBounds(image(100, (x, y) => x === 50 && y === 50));
+        compare(DockModel.fitScale(dot), DockModel.MAX_FIT_SCALE);
+    }
+
+    function test_blank_or_malformed_images_keep_their_size(): void {
+        compare(DockModel.iconBounds(image(10, () => false)), null);
+        compare(DockModel.iconBounds(null), null);
+        compare(DockModel.iconBounds({}), null);
+        compare(DockModel.iconBounds({ width: 10, height: 10, data: [] }), null);
+        compare(DockModel.iconBounds({ width: 0, height: 0, data: [] }), null);
+        compare(DockModel.iconBounds({ width: NaN, height: 4, data: new Array(64).fill(255) }), null);
+        compare(DockModel.fitScale(null), 1);
+        compare(DockModel.fitScale({ width: 0, height: 0.5 }), 1);
+        compare(DockModel.fitScale({ width: NaN, height: NaN }), 1);
     }
 
     function test_icon_pixels_are_whole(): void {
@@ -216,29 +313,19 @@ TestCase {
         compare(DockModel.iconPixels(-40, 0.9), 0);
     }
 
-    function test_files_decode_at_exactly_twice_drawn_size(): void {
-        compare(DockModel.decodePixels("file:///x/icon.png", 37, 1), 74);
-        compare(DockModel.decodePixels("file:///x/icon.png", 37, 2), 148);
-        compare(DockModel.decodePixels("file:///x/icon.png", 37, 1.25), 93);
-    }
-
-    function test_theme_icons_decode_large(): void {
-        compare(DockModel.decodePixels("image://icon/dev.shuv.rex-rune", 43, 1), 256);
-        // A huge or very dense icon still gets its exact double.
-        compare(DockModel.decodePixels("image://icon/x", 200, 2), 800);
-        // Only the prefix counts, not the text appearing elsewhere.
-        compare(DockModel.decodePixels("file:///image://icon/x.png", 37, 1), 74);
+    function test_icons_decode_at_exactly_twice_drawn_size(): void {
+        compare(DockModel.decodePixels(37, 1), 74);
+        compare(DockModel.decodePixels(37, 2), 148);
+        compare(DockModel.decodePixels(37, 1.25), 93);
     }
 
     function test_decode_pixels_reject_malformed_input(): void {
-        compare(DockModel.decodePixels("file:///x.png", 37, 0), 74);
-        compare(DockModel.decodePixels("file:///x.png", 37, NaN), 74);
-        compare(DockModel.decodePixels("file:///x.png", 37, undefined), 74);
-        compare(DockModel.decodePixels("file:///x.png", NaN, 1), 0);
-        compare(DockModel.decodePixels("file:///x.png", -5, 1), 0);
-        compare(DockModel.decodePixels(null, 37, 1), 74);
-        compare(DockModel.decodePixels(undefined, undefined, undefined), 0);
-        compare(DockModel.decodePixels("image://icon/x", 0, 1), 256);
+        compare(DockModel.decodePixels(37, 0), 74);
+        compare(DockModel.decodePixels(37, NaN), 74);
+        compare(DockModel.decodePixels(37, undefined), 74);
+        compare(DockModel.decodePixels(NaN, 1), 0);
+        compare(DockModel.decodePixels(-5, 1), 0);
+        compare(DockModel.decodePixels(undefined, undefined), 0);
     }
 
     function test_icon_override_picks_first_listed_name(): void {

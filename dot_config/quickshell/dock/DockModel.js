@@ -34,24 +34,6 @@ var DEFAULT_PIN_CANDIDATES = Object.freeze([
     "code"
 ]);
 
-// Most theme icons are a squircle tile with a small margin. Icons drawn edge
-// to edge look larger, so they are shrunk; icons with a wide transparent
-// margin look smaller, so they are grown; either way to sit at the same
-// optical size. Keyed by the desktop entry's Icon= name (or the app id when
-// there is none).
-var ICON_SCALES = Object.freeze({
-    // The ICON_OVERRIDES squircle is cropped to its edges, and its bright
-    // bezel reads heavier than a flat tile.
-    "com.mitchellh.ghostty": 0.93,
-    // Its tile fills only ~81% of the image.
-    "dev.shuv.rex-rune": 1.08,
-    "google-chrome": 0.86,
-    "google-chrome-beta": 0.86,
-    "google-chrome-unstable": 0.86,
-    "chromium": 0.86,
-    "chromium-browser": 0.86
-});
-
 // Icons the dock draws from its own icons/ folder instead of the theme:
 // Ghostty's Linux icon is a monitor on feet (its macOS squircle is used
 // instead), Obsidian's is a gem on a dark tile (the gem alone is used).
@@ -61,6 +43,22 @@ var ICON_OVERRIDES = Object.freeze({
     "obsidian": "obsidian.png",
     "md.obsidian.Obsidian": "obsidian.png"
 });
+
+// Optical corrections the measured fit (fitScale) cannot see, for icons/ files
+// only, whose names never change under the dock. Ghostty's bottom bezel is a
+// light grey that melts into the dock, so the eye reads its dark face as the
+// icon's edge: grown until that face lines up with its neighbours'.
+var OVERRIDE_ADJUST = Object.freeze({
+    "com.mitchellh.ghostty.png": 1.06
+});
+
+// The scale factor to apply on top of the measured fit for icons/ file
+// `override` (from iconOverride): 1 for none.
+function overrideAdjust(override) {
+    if (typeof override !== "string")
+        return 1;
+    return Object.prototype.hasOwnProperty.call(OVERRIDE_ADJUST, override) ? OVERRIDE_ADJUST[override] : 1;
+}
 
 // The icons/ file to draw for the first of `names` that has an override, or
 // "" when none does.
@@ -83,30 +81,86 @@ function iconPixels(iconSize, scale) {
     return size > 0 ? Math.max(1, Math.round(size * factor)) : 0;
 }
 
-// Theme icons are drawn by Qt's QIcon, which picks one of the sizes an app
-// ships and will not scale it up. Asked for a small size it can hand back a
-// much smaller file (Rex Rune: 32px for an 86px request), which the dock
-// then blows up and blurs. Asking for a large size makes it pick a large file.
-var THEME_ICON_PREFIX = "image://icon/";
-var THEME_ICON_DECODE_PIXELS = 256;
-
 // The pixel size to decode an icon at, for one drawn `drawnPixels` logical
-// pixels wide on a screen of ratio `dpr`. Files are decoded at exactly twice
-// the drawn size, so the mipmapped draw averages whole 2x2 blocks and stays
-// sharp; theme icons at least THEME_ICON_DECODE_PIXELS (see above).
-function decodePixels(source, drawnPixels, dpr) {
+// pixels wide on a screen of ratio `dpr`: exactly twice the drawn size, so the
+// mipmapped draw reads one whole mip level (each texel the average of a 2x2
+// block) and stays sharp. Any other ratio blends two levels and blurs.
+//
+// Theme icons (image://icon/) follow the same rule. QIcon picks the closest
+// larger file and scales it down to the request (measured on Qt 6.12: Chrome,
+// Rex Rune, Obsidian at 80 -> 80x80). A large fixed request is worse: 256 fell
+// back to tauri-explorer's 32px file, its larger one being in 256x256@2.
+function decodePixels(drawnPixels, dpr) {
     var drawn = typeof drawnPixels === "number" && isFinite(drawnPixels) && drawnPixels > 0 ? drawnPixels : 0;
     var ratio = typeof dpr === "number" && isFinite(dpr) && dpr > 0 ? dpr : 1;
-    var exact = Math.round(drawn * ratio * 2);
-    var themed = typeof source === "string" && source.indexOf(THEME_ICON_PREFIX) === 0;
-    return themed ? Math.max(THEME_ICON_DECODE_PIXELS, exact) : exact;
+    return Math.round(drawn * ratio * 2);
 }
 
-// How much of the icon box an icon fills: 1 unless listed above.
-function iconScale(iconName) {
-    if (typeof iconName !== "string")
+// Icons are sized by their visible artwork, not their canvas: each is scaled
+// so the larger side of its opaque bounding box fills ICON_FILL of the icon
+// box, whatever margin the app drew around it. Calibrated against hand-tuned
+// sizes (Chrome's edge-to-edge circle at 0.86, Rex Rune's tile at 0.875,
+// tauri-explorer's padded tile at 0.864): circles and squares alike look right
+// at equal width. Area-based normalization (Launcher3's IconNormalizer) was
+// tried and grew Chrome by 9% and Obsidian's gem by 24% past those.
+var ICON_FILL = 0.87;
+// Of 255. Half opaque: a drop shadow or glow baked into the artwork (Ghostty's
+// fades from 182 to 10 below its tile) is not part of the shape the eye sizes.
+var ALPHA_THRESHOLD = 127;
+var MIN_FIT_SCALE = 0.6;
+var MAX_FIT_SCALE = 1.4;
+
+// The opaque bounding box of an RGBA image ({ width, height, data }, as a
+// Canvas's getImageData returns), each side as a fraction of the image's, and
+// how far the box's centre sits from the image's centre (x right, y down, as
+// fractions of the image). null when nothing in it is opaque enough to see, or
+// it is not an image.
+function iconBounds(image) {
+    if (!image || typeof image.width !== "number" || typeof image.height !== "number" || !image.data)
+        return null;
+    var width = Math.floor(image.width), height = Math.floor(image.height);
+    if (!(width > 0 && height > 0) || image.data.length < width * height * 4)
+        return null;
+    var left = width, right = -1, top = height, bottom = -1;
+    for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+            if (image.data[(y * width + x) * 4 + 3] > ALPHA_THRESHOLD) {
+                left = Math.min(left, x);
+                right = Math.max(right, x);
+                top = Math.min(top, y);
+                bottom = Math.max(bottom, y);
+            }
+        }
+    }
+    if (right < 0)
+        return null;
+    return {
+        width: (right - left + 1) / width,
+        height: (bottom - top + 1) / height,
+        x: (left + right + 1) / 2 / width - 0.5,
+        y: (top + bottom + 1) / 2 / height - 0.5
+    };
+}
+
+// How much to scale an icon whose artwork spans `bounds` (from iconBounds) so
+// it fills the icon box like every other icon. 1 for unknown bounds.
+function fitScale(bounds) {
+    if (!bounds || !(bounds.width > 0) || !(bounds.height > 0))
         return 1;
-    return Object.prototype.hasOwnProperty.call(ICON_SCALES, iconName) ? ICON_SCALES[iconName] : 1;
+    var side = Math.max(bounds.width, bounds.height);
+    return Math.min(MAX_FIT_SCALE, Math.max(MIN_FIT_SCALE, ICON_FILL / side));
+}
+
+// The whole-pixel shift that centres an icon's artwork (from iconBounds) in
+// its box, for an icon drawn `drawnPixels` wide. Some apps draw off centre
+// (tauri-explorer's tile sits 3.5% low). Whole pixels, so the shift never
+// puts the icon between pixels and blurs it.
+function fitOffset(bounds, drawnPixels) {
+    var drawn = typeof drawnPixels === "number" && isFinite(drawnPixels) && drawnPixels > 0 ? drawnPixels : 0;
+    var shift = function (centre) {
+        return typeof centre === "number" && isFinite(centre) ? -Math.round(centre * drawn) || 0 : 0;
+    };
+    return bounds ? { x: shift(bounds.x), y: shift(bounds.y) } : { x: 0, y: 0 };
 }
 
 // Reads `key = "rrggbb"` pairs from hypr's generated theme-colors.lua.
