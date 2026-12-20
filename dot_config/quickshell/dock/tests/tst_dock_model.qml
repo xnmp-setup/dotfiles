@@ -366,4 +366,23 @@ TestCase {
         compare(palette.accent, DockModel.DEFAULT_PALETTE.accent);
         compare(palette.accent_light, "#ffffff");
     }
+
+    // ---- which screen ----------------------------------------------
+
+    function test_dock_goes_on_the_first_preferred_connected_screen(): void {
+        compare(DockModel.dockScreen(["DP-1", "DP-2"], ["DP-2", "DP-1"]), "DP-2");
+        compare(DockModel.dockScreen(["DP-1", "DP-2"], ["HDMI-A-1", "DP-1"]), "DP-1");
+    }
+
+    function test_dock_falls_back_to_the_first_screen(): void {
+        compare(DockModel.dockScreen(["DP-1", "DP-2"], ["", "gone"]), "DP-1");
+        compare(DockModel.dockScreen(["DP-1"], null), "DP-1");
+        compare(DockModel.dockScreen([null, "", "eDP-1"], []), "eDP-1");
+    }
+
+    function test_no_screens_means_no_dock_screen(): void {
+        compare(DockModel.dockScreen([], ["DP-2"]), "");
+        compare(DockModel.dockScreen(null, ["DP-2"]), "");
+        compare(DockModel.dockScreen(undefined, undefined), "");
+    }
 }

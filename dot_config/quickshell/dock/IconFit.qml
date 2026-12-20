@@ -8,7 +8,8 @@ import "DockModel.js" as DockModel
 Canvas {
     id: root
 
-    // Big enough that a one-pixel error is ~1%, small enough to scan quickly.
+    // The size icons are loaded at. Big enough that a one-pixel error is ~1%,
+    // small enough to scan quickly; theme icons may come back at twice this.
     readonly property int samplePixels: 96
     // url -> artwork bounds (DockModel.iconBounds; null when unmeasurable),
     // replaced rather than mutated so bindings reading it update.
@@ -52,12 +53,14 @@ Canvas {
         const ctx = root.getContext("2d");
         const next = Object.assign({}, root.bounds);
         for (const url of done) {
-            let measured = null;
-            if (root.isImageLoaded(url)) {
-                ctx.clearRect(0, 0, root.samplePixels, root.samplePixels);
-                ctx.drawImage(url, 0, 0, root.samplePixels, root.samplePixels);
-                measured = DockModel.iconBounds(ctx.getImageData(0, 0, root.samplePixels, root.samplePixels));
-            }
+            // The loaded image's own pixels, never a drawImage onto the canvas
+            // read back: the icon theme hands back 2x images (192px for a 96
+            // request), which drawImage paints at half size in the top-left
+            // corner, and on a scaled screen getImageData reads only the
+            // top-left of the canvas's physical pixels (both on Qt 6.12).
+            // Either skewed every theme icon's bounds. iconBounds works in
+            // fractions, so the image's own resolution does not matter.
+            const measured = root.isImageLoaded(url) ? DockModel.iconBounds(ctx.createImageData(url)) : null;
             root.unloadImage(url);
             next[url] = measured;
         }

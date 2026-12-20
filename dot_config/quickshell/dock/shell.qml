@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import "DockModel.js" as DockModel
 
 // App dock: `qs -c dock`. Toggled with Ctrl+Alt+D (hypr/hyprland.lua), which
@@ -63,8 +64,22 @@ ShellRoot {
         }
     }
 
+    // The dock sits on the primary display only: the monitor holding
+    // workspace 1, the same rule hypr/scratchpad.lua uses for "primary".
+    // Hyprland has no primary output of its own. While workspace 1 is
+    // missing (outputs being reconciled) the focused monitor stands in, and
+    // with neither the first screen does, so the dock is never absent.
+    readonly property string dockScreenName: {
+        const one = Hyprland.workspaces.values.find(ws => ws.id === 1);
+        const focused = Hyprland.focusedMonitor;
+        return DockModel.dockScreen(Quickshell.screens.map(s => s.name), [
+            one && one.monitor ? one.monitor.name : "",
+            focused ? focused.name : ""
+        ]);
+    }
+
     Variants {
-        model: Quickshell.screens
+        model: Quickshell.screens.filter(s => s.name === root.dockScreenName)
 
         Dock {
             required property var modelData

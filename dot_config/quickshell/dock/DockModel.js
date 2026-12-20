@@ -345,3 +345,18 @@ function diffKeys(from, to) {
     }
     return ops;
 }
+
+// The output the dock goes on: the first of `preferred` (output names, best
+// first) that is connected, else the first connected output, else "" when
+// there is none. `connected` is the output names in screen order.
+function dockScreen(connected, preferred) {
+    var names = Array.isArray(connected) ? connected.filter(function (name) {
+        return typeof name === "string" && name !== "";
+    }) : [];
+    var wanted = Array.isArray(preferred) ? preferred : [];
+    for (var i = 0; i < wanted.length; i++) {
+        if (names.indexOf(wanted[i]) >= 0)
+            return wanted[i];
+    }
+    return names.length > 0 ? names[0] : "";
+}
