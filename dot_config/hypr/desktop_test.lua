@@ -765,6 +765,59 @@ do
     equal("bringing it back launches nothing", #control.executions, 0)
 end
 
+-- The dock activates windows through wlr-foreign-toplevel, bypassing the app
+-- keys. Hyprland then focuses the hidden window and shows its special
+-- workspace; the switcher must bring the window home instead.
+do
+    local ws = { id = 3, name = "3" }
+    local terminal = window("dock-terminal", "org.wezfurlong.wezterm", ws, 1)
+    local explorer = window("dock-explorer", "org.kde.dolphin", ws, 0)
+    explorer.floating = true
+    local hl, control = fake_runtime({
+        active = explorer,
+        windows = { terminal, explorer },
+        workspace = ws,
+    })
+    local switcher = app_switcher.new(hl, window_actions.new(hl))
+    check("hide_active hides the window the dock will raise", switcher.hide_active())
+    hl.dispatch(hl.dsp.focus({ window = terminal }))
+    control.emit("window.active")
+    equal("focusing another window leaves the hidden one hidden",
+        explorer.workspace.name, app_switcher.hidden_workspace(3))
+
+    -- What Hyprland does for a foreign-toplevel activate of a hidden window.
+    local special = control.special(app_switcher.hidden_workspace(3))
+    hl.get_active_monitor().active_special_workspace = special
+    special.monitor = hl.get_active_monitor()
+    hl.dispatch(hl.dsp.focus({ window = explorer }))
+    control.emit("window.active")
+    equal("a hidden window the dock focuses returns to its workspace",
+        explorer.workspace.id, 3)
+    check("the hidden special is no longer shown",
+        not hl.get_active_monitor().active_special_workspace)
+    equal("the unhidden window has focus", control.active(), explorer)
+    equal("the unhidden window is in front", control.top(), explorer)
+    check("the unhidden window can be hidden again", switcher.hide_active())
+    equal("hiding it again sends it back to the hidden special",
+        explorer.workspace.name, app_switcher.hidden_workspace(3))
+end
+
+do
+    local origin = app_switcher.hidden_origin
+    equal("the origin of a hidden special is its workspace id",
+        origin({ name = app_switcher.hidden_workspace(12) }), 12)
+    check("an ordinary workspace has no origin", origin({ id = 1, name = "1" }) == nil)
+    check("another special has no origin", origin({ name = "special:dropdown" }) == nil)
+    check("a malformed hidden name has no origin",
+        origin({ name = app_switcher.HIDDEN_PREFIX .. "x" }) == nil)
+    check("a non-positive hidden id has no origin",
+        origin({ name = app_switcher.HIDDEN_PREFIX .. "-1" }) == nil)
+    check("a fractional hidden id has no origin",
+        origin({ name = app_switcher.HIDDEN_PREFIX .. "1.5" }) == nil)
+    check("a missing workspace has no origin", origin(nil) == nil)
+    check("a nameless workspace has no origin", origin({}) == nil)
+end
+
 do
     -- Tiled: the key keeps its old meaning (toggle the tab group, if any).
     local ws = { id = 1, name = "1" }

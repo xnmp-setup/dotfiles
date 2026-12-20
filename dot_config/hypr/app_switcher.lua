@@ -53,6 +53,18 @@ function M.hidden_workspace(workspace_id)
     return M.HIDDEN_PREFIX .. tostring(workspace_id)
 end
 
+-- The id of the workspace a hidden window left, or nil when `workspace` is not
+-- one of the hidden specials.
+function M.hidden_origin(workspace)
+    local name = workspace and workspace.name
+    if type(name) ~= "string" or name:sub(1, #M.HIDDEN_PREFIX) ~= M.HIDDEN_PREFIX then
+        return nil
+    end
+    local id = tonumber(name:sub(#M.HIDDEN_PREFIX + 1))
+    if id and id > 0 and id == math.floor(id) then return id end
+    return nil
+end
+
 -- Hiding is reserved for a lone floating window. A tiled one would leave a
 -- hole for the layout to fill, several windows of the app are cycled through
 -- instead, and a tab group keeps toggling back to its previous tab. The focused
@@ -161,6 +173,20 @@ function M.new(hl, window_actions, options)
         if workspace and workspace.id then return workspace end
         return hl.get_active_workspace()
     end
+
+    -- A hidden window can be focused from outside this module: the dock and any
+    -- taskbar activate it through wlr-foreign-toplevel, and an app can raise
+    -- itself through xdg-activation. Hyprland answers by showing the special
+    -- workspace over the blurred desktop, where Cmd+H cannot hide it again.
+    -- Focusing a hidden window therefore unhides it. The move follows, so
+    -- Hyprland closes the special it left and focuses the window.
+    hl.on("window.active", function()
+        local active = hl.get_active_window()
+        local origin = active and active.mapped and M.hidden_origin(active.workspace)
+        if not origin then return end
+        hl.dispatch(hl.dsp.window.move({ workspace = tostring(origin), window = active }))
+        window_actions.focus_exact(active)
+    end)
 
     hl.on("window.open", function(window)
         if not window then return end
