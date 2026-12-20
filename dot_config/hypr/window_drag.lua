@@ -2,13 +2,16 @@
 -- drag ends before release binds run (ensureMouseBindState), so a release bind
 -- can issue layout and group commands without a timer or floating toggle.
 --
--- Two gestures share the native drag:
+-- Three gestures share the native drag:
 --   <modifier> + drag            tiled: drop beside the tile under the pointer
---                                floating: move freely (native)
+--                                floating: move freely (native), a tab group
+--                                as a whole
+--   <modifier> + <detach> + drag as above, but a floating tab leaves its group
 --   <modifier> + <tab> + drag    drop onto the window under the pointer,
 --                                joining it as a tab
--- Either one, started on a tab of a group, moves only that tab: it leaves the
--- group and the rest stays where it was.
+-- Started on a tiled tab, any of them moves only that tab: it leaves the group
+-- and the rest stays where it was. On a floating tab only the detach and tab
+-- gestures do; a plain drag carries the whole group.
 local M = {}
 local window_model = require("window_model")
 
@@ -124,10 +127,11 @@ function M.new(hl, modifier, opts)
 
         -- A floating tab leaves its group now, before the native drag picks a
         -- target, so the drag carries this tab alone instead of the group.
-        -- Tiled tabs leave at release instead: taking one out now would retile
-        -- under the pointer before the native hit test.
+        -- A plain drag ("drop") leaves the group whole and the native drag
+        -- moves all of it. Tiled tabs leave at release instead: taking one out
+        -- now would retile under the pointer before the native hit test.
         local hit = M.topmost_at(windows, pos, {}, shown_workspaces(hl))
-        if hit and hit.floating then
+        if hit and hit.floating and pickup.mode ~= "drop" then
             local group = hit.group
             if group and (group.size or 0) > 1 and not group.locked then
                 local taken = { window = hit, anchor = other_member(group, hit), index = group.current_index }
@@ -212,6 +216,8 @@ function M.new(hl, modifier, opts)
     end
     bind_gesture(modifier, "drop")
     if opts.tab_modifier then bind_gesture(modifier .. " + " .. opts.tab_modifier, "tab") end
+    -- Tiled, "detach" is a plain drop: finish already moves only the tab.
+    if opts.detach_modifier then bind_gesture(modifier .. " + " .. opts.detach_modifier, "detach") end
     hl.bind("mouse:272", finish, {
         release = true, ignore_mods = true, transparent = true, non_consuming = true,
     })

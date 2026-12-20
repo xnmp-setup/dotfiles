@@ -152,12 +152,13 @@ local function world(windows)
         bind = function(key, fn, opts) bindings[#bindings + 1] = { key = key, fn = fn, opts = opts } end,
         on = function(name, fn) callbacks[name] = fn end,
     }
-    local control = drags.new(hl, "SUPER", { tab_modifier = "ALT" })
+    local control = drags.new(hl, "SUPER", { tab_modifier = "ALT", detach_modifier = "CTRL" })
     local self = { log = log, bindings = bindings, control = control }
-    -- Press at (x, y) with the drop (bindings 1, 2) or tab (3, 4) chord.
+    -- Press at (x, y) with the drop (bindings 1, 2), tab (3, 4) or detach
+    -- (5, 6) chord.
     function self.press(mode, x, y, hit)
         pos = { x = x, y = y }
-        local first = mode == "tab" and 3 or 1
+        local first = ({ drop = 1, tab = 3, detach = 5 })[mode]
         bindings[first].fn()
         grab = hit == nil and drags.topmost_at(windows, pos, {}, { [WS.id] = true }) or hit or nil
         bindings[first + 1].fn()
@@ -175,9 +176,11 @@ local function world(windows)
     return self
 end
 
-local A, B, C, D, w
+local A, B, C, D, w, group
 check("tab chord binds its own pickup", world({}).bindings[3].key, "SUPER + ALT + mouse:272")
 check("tab chord keeps the native drag", world({}).bindings[4].opts.mouse, true)
+check("detach chord binds its own pickup", world({}).bindings[5].key, "SUPER + CTRL + mouse:272")
+check("detach chord keeps the native drag", world({}).bindings[6].opts.mouse, true)
 c = setup(); check("without a tab modifier no tab gesture is bound", #c.bindings, 3 + 8)
 
 -- Joining.
@@ -211,28 +214,39 @@ w = world({ A, D, B, C }); w.press("tab", 50, 50); w.release(1100, 100, A)
 check("the most recently focused floating window under the pointer is the target", A.group == C.group, true)
 check("not the one beneath it", B.group, nil)
 
+-- A plain drag of a floating tab carries its whole group.
+A, B, C = win(1, 0, 0, 400, 400), win(2, 0, 0, 400, 400), win(3, 1000, 0, 400, 400)
+new_group(B, A)
+group = A.group
+w = world({ A, B, C }); w.press("drop", 50, 50)
+check("Cmd+drag on a floating tab leaves its group intact", A.group == group and group.size, 2)
+check("and does not raise the tab out of it", w.kinds(), "")
+w.release(1100, 100, A)
+check("after the drag the group is still whole", A.group == B.group and group.size, 2)
+check("and has not joined the window it was released over", C.group, nil)
+
 -- Taking a tab out of its group.
 A, B, C = win(1, 0, 0, 400, 400), win(2, 0, 0, 400, 400), win(3, 0, 0, 400, 400)
 new_group(B, C); B.group:add(A, 2)  -- order B, A, C with A showing
-local group = B.group
-w = world({ A, B, C }); w.press("drop", 50, 50)
+group = B.group
+w = world({ A, B, C }); w.press("detach", 50, 50)
 check("pressing on a floating tab takes just that tab out", A.group, nil)
 check("raised so the native drag grabs it, not the group", w.kinds(), "top")
 check("the rest of the group stays together", group.size, 2)
 w.release(900, 500, A)
 check("after a real drag it stays out", A.group, nil)
-check("Cmd+drag of a tab never joins anything", B.group == group and group.size, 2)
+check("Cmd+Ctrl+drag of a tab never joins anything", B.group == group and group.size, 2)
 
 A, B, C = win(1, 0, 0, 400, 400), win(2, 0, 0, 400, 400), win(3, 0, 0, 400, 400)
 new_group(B, C); B.group:add(A, 2)
-w = world({ A, B, C }); w.press("drop", 50, 50); w.release(52, 51)
+w = world({ A, B, C }); w.press("detach", 50, 50); w.release(52, 51)
 check("a click puts the tab back", A.group, B.group)
 check("in the same place", B.group.members[2], A)
 check("still the visible tab", B.group.current, A)
 
 A, B = win(1, 0, 0, 400, 400), win(2, 0, 0, 400, 400)
 new_group(B, A)
-w = world({ A, B }); w.press("drop", 50, 50)
+w = world({ A, B }); w.press("detach", 50, 50)
 B.group:remove(B) -- the lone-group sweep dissolved what was left
 w.release(51, 50)
 check("a click restores the tab even after its lone partner was ungrouped", A.group and A.group == B.group, true)
@@ -245,12 +259,12 @@ check("leaving its old partner behind", B.group == nil or B.group.size == 1, tru
 
 A, B = win(1, 0, 0, 400, 400), win(2, 0, 0, 400, 400)
 new_group(B, A)
-w = world({ A, B }); w.press("drop", 50, 50, B)
+w = world({ A, B }); w.press("detach", 50, 50, B)
 check("if the native drag grabs something else, the tab goes straight back", A.group, B.group)
 
 A, B = win(1, 0, 0, 400, 400), win(2, 0, 0, 400, 400)
 new_group(B, A)
-w = world({ A, B }); w.press("drop", 50, 50, false)
+w = world({ A, B }); w.press("detach", 50, 50, false)
 check("a press that starts no drag puts the tab back", A.group, B.group)
 
 -- Tiled tabs leave their group at release, then drop where released.
@@ -261,6 +275,11 @@ c.pickup(); c.move(800, 300); c.retile(); c.control.finish()
 check("a tiled tab leaves its group when dragged", c.target.group, nil)
 check("and drops beside the tile under the pointer", c.messages[#c.messages], "drop 7 800 300")
 check("its partner keeps the tile", tiled.size, 1)
+c = setup()
+tiled = new_group(c.target, { stable_id = 99, mapped = true, floating = false, layout = { name = "lua:nary" } })
+c.pickup("detach"); c.move(800, 300); c.retile(); c.control.finish()
+check("a tiled detach drag behaves as a plain one", c.messages[#c.messages], "drop 7 800 300")
+check("taking only the tab", c.target.group == nil and tiled.size, 1)
 
 -- Pure helper edges.
 check("topmost_at: boundary is outside",
