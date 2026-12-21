@@ -4,3 +4,8 @@
 # PATH for interactive shells, so this only matters for non-interactive ones.
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 export XCURSOR_SIZE=24
+
+# Ubuntu's /etc/zsh/zshrc runs its own compinit before ~/.zshrc, which then runs
+# it again with its own fpath and dump. Skip the redundant one (~100ms on WSL).
+# Has to be set here to be seen in time; nothing reads it on other systems.
+skip_global_compinit=1
