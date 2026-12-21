@@ -28,6 +28,8 @@ source "$set_theme_script_dir/lib/darkreader-theme.sh"
 source "$set_theme_script_dir/lib/pi-theme.sh"
 # shellcheck source=lib/rex-rune-theme.sh
 source "$set_theme_script_dir/lib/rex-rune-theme.sh"
+# shellcheck source=lib/rex-windows-theme.sh
+source "$set_theme_script_dir/lib/rex-windows-theme.sh"
 # shellcheck source=lib/desktop-color-scheme.sh
 source "$set_theme_script_dir/lib/desktop-color-scheme.sh"
 # shellcheck source=lib/g560-theme.sh
@@ -1626,20 +1628,43 @@ if [[ -n "$windows_home" ]]; then
     fi
   fi
 
+  # Every complete desktop theme as "slug<TAB>title<TAB>light|dark", for the
+  # Windows apps below that offer the whole list. Built only when one is
+  # installed: list_desktop_themes checks every theme's assets.
+  win_rex_dir="$windows_home/AppData/Local/Superlogical/Rex"
+  windows_theme_rows=""
+  if [[ -d "$windows_home/AppData/Local/Raycast" || -d "$win_rex_dir" ]]; then
+    while IFS= read -r row_slug; do
+      row_mode=dark
+      desktop_theme_is_light "$row_slug" && row_mode=light
+      windows_theme_rows+="$row_slug"$'\t'"$(title_case "$row_slug")"$'\t'"$row_mode"$'\n'
+    done < <(list_desktop_themes all slug)
+  fi
+
   # Raycast "Set Theme" extension (scripts/raycast-set-theme) reads this
   # catalogue; it is harmless when the extension is not installed.
   if [[ -d "$windows_home/AppData/Local/Raycast" ]]; then
-    raycast_themes=""
-    while IFS= read -r raycast_slug; do
-      raycast_mode=dark
-      desktop_theme_is_light "$raycast_slug" && raycast_mode=light
-      raycast_themes+="$raycast_slug"$'\t'"$(title_case "$raycast_slug")"$'\t'"$raycast_mode"$'\n'
-    done < <(list_desktop_themes all slug)
     if windows_theme_raycast_catalog "$windows_home/AppData/Local/set-theme/raycast-themes.json" \
-        "$set_theme_script_dir/set-theme.sh" "$slug" <<<"$raycast_themes"; then
+        "$set_theme_script_dir/set-theme.sh" "$slug" <<<"$windows_theme_rows"; then
       echo "  ✓ Raycast theme list → $windows_home/AppData/Local/set-theme/raycast-themes.json"
     else
       skipped+=("Raycast theme list ($windows_theme_error)")
+    fi
+  fi
+
+  # Rex (Superlogical's Windows terminal app): a palette per desktop theme,
+  # generated from its Ghostty file, then the current one selected in
+  # config.ini; Rex reloads both live (see lib/rex_windows_theme.py). The
+  # current theme is always included, even when it is not a complete desktop
+  # theme.
+  if [[ -d "$win_rex_dir" ]]; then
+    if rex_windows_set_theme "$win_rex_dir" "$HOME/.config/ghostty/themes" \
+        "$HOME/.config/tauri-explorer/themes" "$slug" \
+        <<<"$windows_theme_rows$slug"$'\t'"$title"$'\t'"$theme_mode"; then
+      echo "  ✓ Rex (Windows) → $title ($rex_windows_theme_summary; reloads live)"
+      ((changed++))
+    else
+      skipped+=("Rex (Windows) ($rex_windows_theme_error)")
     fi
   fi
 
