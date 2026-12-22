@@ -662,15 +662,15 @@ else
   # barely move, so only light ones are capped (THEMING.md). Safety net only:
   # shipped manifests already comply. Arrays keep any alpha component.
   if command -v jq &>/dev/null && desktop_theme_is_light "$slug"; then
-    for chrome_key in toolbar ntp_background; do
-      chrome_hex=$(jq -r --arg k "$chrome_key" '.theme.colors[$k] // empty
+    for chrome_colour_key in toolbar ntp_background; do
+      chrome_hex=$(jq -r --arg k "$chrome_colour_key" '.theme.colors[$k] // empty
         | select(type == "array" and length >= 3) | .[0:3]
         | map(floor | tostring) | join(" ")' "$chrome_manifest" 2>/dev/null) || continue
       [[ -n "$chrome_hex" ]] || continue
       chrome_hex=$(printf '%02x%02x%02x' $chrome_hex)
       chrome_hex=$(cap_saturation "$chrome_hex" 30) || continue
       tmp=$(mktemp)
-      jq --arg k "$chrome_key" \
+      jq --arg k "$chrome_colour_key" \
         --argjson r "$((16#${chrome_hex:0:2}))" \
         --argjson g "$((16#${chrome_hex:2:2}))" \
         --argjson b "$((16#${chrome_hex:4:2}))" \
