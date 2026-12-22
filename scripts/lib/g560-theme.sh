@@ -6,6 +6,8 @@
 # hotplug, because the speaker forgets its lighting on power loss. The device
 # side (udev rule granting the seat user the HID node) is installed by
 # run_onchange_after_install-g560-lighting.sh — see scripts/system/g560.
+# Under WSL the speaker is attached to Windows, so set-theme applies the colour
+# with g560-lighting.ps1 instead (windows_theme_g560 in windows-theme.sh).
 
 g560_theme_error=""
 

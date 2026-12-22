@@ -247,6 +247,28 @@ if command -v python3 &>/dev/null; then
   source "$script_dir/lib/windows-theme.sh"
 fi
 
+# --- G560 speaker lighting ---
+(
+  windows_theme_to_windows_path() { printf '%s\n' "C:\\it's\\g560-lighting.ps1"; }
+  windows_theme_powershell() { printf '%s' "$1" >"$test_root/g560.ps"; }
+  windows_theme_g560 1f226a || fail "g560 colour rejected: $windows_theme_error"
+  [[ "$(<"$test_root/g560.ps")" == "& 'C:\\it''s\\g560-lighting.ps1' '1f226a'; exit \$LASTEXITCODE" ]] \
+    || fail "g560 command: $(<"$test_root/g560.ps")"
+  rm "$test_root/g560.ps"
+  for bad in '' '#1f226a' 1f226 "1f226a'; calc"; do
+    windows_theme_g560 "$bad" && fail "g560 accepted '$bad'"
+    [[ ! -e "$test_root/g560.ps" ]] || fail "g560 ran PowerShell for '$bad'"
+  done
+  # Exit status passes through (3 = not connected); the last line is the reason.
+  windows_theme_powershell() { printf 'zone 0: fixed\r\nG560 not connected\r\n'; return 3; }
+  rc=0; windows_theme_g560 1f226a || rc=$?
+  [[ $rc -eq 3 && "$windows_theme_error" == "G560 not connected" ]] \
+    || fail "g560 failure gave $rc '$windows_theme_error'"
+  windows_theme_powershell() { return 1; }
+  windows_theme_g560 1f226a && fail "g560 swallowed a failure"
+  [[ -n "$windows_theme_error" ]] || fail "g560 failure without a reason"
+) || exit 1
+
 # --- Raycast theme catalogue ---
 rc_file="$test_root/raycast/raycast-themes.json"
 ( unset WSL_DISTRO_NAME; printf 'nord\tNord\tdark\n' | windows_theme_raycast_catalog "$rc_file" /x/set-theme.sh nord ) \

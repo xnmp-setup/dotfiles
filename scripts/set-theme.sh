@@ -1187,15 +1187,22 @@ fi
 
 # --- Logitech G560 speaker lighting ---
 # The LEDs take the theme accent (lib/g560-theme.sh). The colour is stored even
-# when the speaker is unplugged: the g560-lighting user unit re-applies it at
-# login and on hotplug. Gated on Linux HID support, so macOS and WSL skip it;
-# a machine without the speaker (exit 3) stays quiet.
-if [[ -d /sys/class/hidraw ]]; then
+# when the speaker is unplugged: on Linux the g560-lighting user unit re-applies
+# it at login and on hotplug. Under WSL the speaker belongs to Windows, which is
+# driven through PowerShell (windows_theme_g560) and has no such re-apply. Other
+# systems without Linux HID support (macOS) skip it; a machine without the
+# speaker (exit 3) stays quiet.
+if [[ -n "$windows_home" || -d /sys/class/hidraw ]]; then
   if ! g560_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(g560_colour_file)"; then
     skipped+=("G560 lighting ($g560_theme_error)")
-  elif command -v g560-lighting &>/dev/null; then
+  elif [[ -n "$windows_home" ]] || command -v g560-lighting &>/dev/null; then
     g560_status=0
-    g560_output=$(g560-lighting 2>&1) || g560_status=$?
+    if [[ -n "$windows_home" ]]; then
+      windows_theme_g560 "$(<"$(g560_colour_file)")" || g560_status=$?
+      g560_output=$windows_theme_error
+    else
+      g560_output=$(g560-lighting 2>&1) || g560_status=$?
+    fi
     case "$g560_status" in
       0)
         echo "  ✓ G560 lighting → #$(<"$(g560_colour_file)")"

@@ -13,6 +13,17 @@ windows_theme_powershell() {
   powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$1"
 }
 
+# windows_theme_powershell_escape <text>: text for use inside a single-quoted
+# PowerShell string. PowerShell treats ' and the Unicode single quotes alike;
+# double each.
+windows_theme_powershell_escape() {
+  local text="$1" q
+  for q in "'" $'\u2018' $'\u2019' $'\u201a' $'\u201b'; do
+    text=${text//"$q"/"$q$q"}
+  done
+  printf '%s\n' "$text"
+}
+
 # windows_theme_home -> the Windows user profile as a WSL path: the ~/win
 # symlink this repo's machine setup creates (also used by
 # run_after_sync-windows-wezterm.sh). Deliberately no fallback that asks
@@ -163,11 +174,7 @@ windows_theme_set_wallpaper() {
   windows_theme_error=""
   command -v powershell.exe &>/dev/null || { windows_theme_error="powershell.exe not available"; return 1; }
   win_path=$(windows_theme_to_windows_path "$1") || { windows_theme_error="cannot map $1 to a Windows path"; return 1; }
-  # PowerShell treats ' and the Unicode single quotes alike; double each.
-  local q
-  for q in "'" $'\u2018' $'\u2019' $'\u201a' $'\u201b'; do
-    win_path=${win_path//"$q"/"$q$q"}
-  done
+  win_path=$(windows_theme_powershell_escape "$win_path")
   windows_theme_powershell "
 \$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class SetThemeWallpaper { [DllImport(\"user32.dll\", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d); }'
@@ -197,6 +204,27 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; pu
 \$r = [UIntPtr]::Zero
 [void][SetThemeBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'ImmersiveColorSet', 2, 1000, [ref]\$r)
 " >/dev/null 2>&1 || true
+}
+
+# windows_theme_g560 <RRGGBB>: sets a Logitech G560 attached to Windows to one
+# LED colour (g560-lighting.ps1; WSL has no access to the HID device). Returns
+# g560-lighting's exit status: 0 applied, 3 no G560 connected, else a failure
+# described in windows_theme_error.
+windows_theme_g560_script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/g560-lighting.ps1"
+windows_theme_g560() {
+  local colour="$1" script output rc=0
+  windows_theme_error=""
+  [[ "$colour" =~ ^[0-9a-fA-F]{6}$ ]] || { windows_theme_error="invalid colour: $colour"; return 1; }
+  command -v powershell.exe &>/dev/null || { windows_theme_error="powershell.exe not available"; return 1; }
+  script=$(windows_theme_to_windows_path "$windows_theme_g560_script") \
+    || { windows_theme_error="cannot map $windows_theme_g560_script to a Windows path"; return 1; }
+  script=$(windows_theme_powershell_escape "$script")
+  output=$(windows_theme_powershell "& '$script' '$colour'; exit \$LASTEXITCODE" 2>&1) || rc=$?
+  (( rc == 0 )) && return 0
+  output=${output//$'\r'/}
+  windows_theme_error=${output##*$'\n'}
+  [[ -n "$windows_theme_error" ]] || windows_theme_error="g560-lighting.ps1 failed (exit $rc)"
+  return "$rc"
 }
 
 # windows_theme_tauri_explorer <themes-src-dir> <config-dir> <slug>: Windows
