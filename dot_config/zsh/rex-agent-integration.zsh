@@ -21,3 +21,20 @@ agy() {
   fi
   command agy --settings '{"altScreenMode":"always"}' "$@"
 }
+
+# Under WSL, Rex on Windows sees every Linux process behind the single wsl.exe
+# proxy, so prefer_generated_titles=true treats agent OSC titles as shell titles
+# and hides them. With prefer_generated_titles=false in Rex's Windows config.ini
+# (%LOCALAPPDATA%\Superlogical\Rex\config.ini, outside this repo), agent OSC
+# titles show on the tab — but because wsl.exe never exits when an agent quits,
+# the last agent title would stick at the shell prompt. Clearing OSC 0 on precmd
+# resets the title to "" so Rex falls back to its generated wsl.exe + cwd title
+# when back at the prompt. Harmless if prefer_generated_titles is left on.
+if [[ -n ${WSL_DISTRO_NAME:-} ]]; then
+  __rex_clear_wsl_tab_title() {
+    printf '\e]0;\e\\'
+  }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook -d precmd __rex_clear_wsl_tab_title 2>/dev/null
+  add-zsh-hook precmd __rex_clear_wsl_tab_title
+fi
