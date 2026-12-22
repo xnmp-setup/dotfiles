@@ -43,8 +43,10 @@ A session's first reading (and the rendering payload itself) has no known
 age, so it may predate a reset no anchor has shown yet. Such untimed
 readings are used only when the window has no anchors at all: without the
 bar (other platforms, or it is not running) they and the updates are all
-there is. That fallback cannot detect an early reset, so its figures carry on
-from before one until the window rolls over.
+there is. Updates are observed when they appear, so there a drop of more than
+RESET_DROP between them is an early reset; from then on the readings around
+it serve as anchors, which also rules out the untimed ones. Smaller drops are
+taken for concurrent sessions reporting slightly out of order.
 
 Days and resets: "today" begins at local midnight, or at the window's start
 or a detected reset if later; the allowance is measured over the window from
@@ -90,6 +92,8 @@ SESSION_PACE_FLOOR = 10.0
 # Likewise for the week: judge against at least the first ~3.4 hours (2% of a
 # full week), so the first messages after a reset don't flag red.
 WEEK_PACE_FLOOR = 2.0
+# Without the bar: a fall of more than this many %-points is an early reset.
+RESET_DROP = 5.0
 STATE_VERSION = 3
 DEFAULT_PROVIDER = "claude"
 PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -159,7 +163,7 @@ class State:
 class Series:
     """Readings of one quota window, each oldest first."""
     start: float               # when the window opened
-    anchors: tuple = ()        # (Point, ...) authoritative, ordered
+    anchors: tuple = ()        # (Point, ...) authoritative (or inferred), ordered
     updates: tuple = ()        # (Point, ...) session readings
 
     def usable(self) -> tuple:
@@ -234,18 +238,29 @@ def prune(state: State, now: float) -> State:
     return State(sessions=tuple(recent), week=live(state.week), five=live(state.five))
 
 
+def inferred_anchors(updates: Sequence) -> tuple:
+    """The readings either side of each early reset seen in `updates` (oldest
+    first): the peak before it and the first one after. Empty without one."""
+    anchors, peak = (), None
+    for point in (p for p in updates if p.timed):
+        if peak is not None and peak.used - point.used > RESET_DROP:
+            anchors += (peak, point)
+            peak = point
+        elif peak is None or point.used >= peak.used:
+            peak = point
+    return anchors
+
+
 def series(window: Window, length: float, anchors: Sequence, updates: Sequence, now: float) -> Series:
     """The readings of `window` (which opened `length` before its reset)."""
     start = window.resets_at - length
-    return Series(
-        start=start,
-        anchors=tuple(sorted((p for p in anchors if start <= p.at <= now), key=lambda p: p.at)),
-        updates=tuple(sorted(
-            (Point(u.at, u.used, u.timed) for u in updates
-             if u.resets_at == window.resets_at and start <= u.at <= now),
-            key=lambda p: p.at,
-        )),
-    )
+    seen = tuple(sorted(
+        (Point(u.at, u.used, u.timed) for u in updates
+         if u.resets_at == window.resets_at and start <= u.at <= now),
+        key=lambda p: p.at,
+    ))
+    known = tuple(sorted((p for p in anchors if start <= p.at <= now), key=lambda p: p.at))
+    return Series(start=start, anchors=known or inferred_anchors(seen), updates=seen)
 
 
 def epoch_start(s: Series) -> float:
@@ -282,7 +297,10 @@ def first_after(s: Series, t: float) -> Optional[float]:
 def current_used(s: Series, now: float, reported: float) -> float:
     """Used % now; `reported` is the rendering payload's untimed figure."""
     s = replace(s, updates=s.updates + (Point(now, reported, timed=False),))
-    known = value_at(s, epoch_start(s), now)
+    epoch = epoch_start(s)
+    if s.anchors and epoch >= now:
+        return s.anchors[-1].used  # the reset was seen just now, by this reading
+    known = value_at(s, epoch, now)
     # With anchors, the latest one is at or before now, so `known` is set.
     return known if known is not None else reported
 

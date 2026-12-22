@@ -210,6 +210,50 @@ class EarlyReset(unittest.TestCase):
         self.assertAlmostEqual(pace.day_quota, 90 / 4 * 7)
 
 
+class EarlyResetWithoutBar(unittest.TestCase):
+    """Only session readings: a large drop between fresh ones is a reset."""
+
+    BEFORE = [ses(at(3, 8), 90), ses(at(3, 9), 97), ses(at(3, 9), 91, sid="idle")]
+    AFTER = [ses(at(3, 12), 0), ses(at(3, 18), 13)]
+
+    def test_usage_and_pace_restart_at_the_reset(self):
+        pace = run(self.BEFORE + self.AFTER)
+        self.assertAlmostEqual(pace.used, 13)
+        self.assertAlmostEqual(pace.on_track, 6 / (3.5 * 24) * 100)
+        self.assertAlmostEqual(pace.day_used, 13 * 7)
+
+    def test_idle_and_new_sessions_figures_do_not_bring_the_old_usage_back(self):
+        for sid in ("idle", "new"):
+            pace = run(self.BEFORE + self.AFTER + [ses(at(3, 19), 91, sid=sid)])
+            self.assertAlmostEqual(pace.used, 13, msg=sid)
+
+    def test_idle_session_counts_again_once_it_answers(self):
+        self.assertAlmostEqual(run(self.BEFORE + self.AFTER + [ses(at(3, 19), 14, sid="idle")]).used, 14)
+
+    def test_first_reading_after_the_reset_need_not_be_zero(self):
+        self.assertAlmostEqual(run(self.BEFORE + [ses(at(3, 12), 4)]).used, 4)
+
+    def test_second_reset_supersedes_the_first(self):
+        pace = run(self.BEFORE + self.AFTER + [ses(at(4, 12), 40), ses(at(5, 12), 1)])
+        self.assertAlmostEqual(pace.used, 1)
+        self.assertAlmostEqual(pace.on_track, 0)
+
+    def test_small_drop_between_concurrent_sessions_is_not_a_reset(self):
+        pace = run([ses(at(3, 8), 40), ses(at(3, 8), 40, sid="b"),
+                    ses(at(3, 9), 44), ses(at(3, 9.1), 42, sid="b")])
+        self.assertAlmostEqual(pace.used, 44)
+        self.assertAlmostEqual(pace.on_track, (3 * 24 + 9.1) / (7 * 24) * 100)
+
+    def test_new_sessions_old_figure_is_not_a_reset(self):
+        pace = run([ses(at(3, 8), 60), ses(at(3, 9), 70), ses(at(3, 10), 20, sid="old")])
+        self.assertAlmostEqual(pace.used, 70)
+
+    def test_bar_readings_take_precedence(self):
+        pace = run([bar(at(3, 7), 88)] + self.BEFORE + [ses(at(3, 12), 0), bar(at(3, 13), 98),
+                   ses(at(3, 14), 1)])
+        self.assertAlmostEqual(pace.used, 98)
+
+
 class Interpolation(unittest.TestCase):
     def test_session_updates_raise_the_estimate_between_bar_readings(self):
         events = [bar(at(2, 10), 40), ses(at(2, 10.01), 40), ses(at(2, 10.02), 42)]
