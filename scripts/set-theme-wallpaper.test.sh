@@ -900,4 +900,18 @@ grep -qx cosmic-dusk "$test_root/dark-list.out" \
 ! grep -qx ayu-light "$test_root/dark-list.out" \
   || fail "a light theme is listed as dark"
 
+# Google Drive's image, named after the theme, wins over the local association
+# and is used from its cached copy (lib/drive-wallpaper.sh). Run from an empty
+# directory: a light theme once wrote Chrome's signing key into the cwd.
+mkdir -p "$test_root/GDrive/Pictures/Wallpaper/Theme" "$test_root/cwd"
+echo drive >"$test_root/GDrive/Pictures/Wallpaper/Theme/ayu-light.png"
+(cd "$test_root/cwd" && run_set_theme ayu-light >"$test_root/drive.out") \
+  || fail "set-theme failed with a Drive wallpaper"
+drive_copy=$(sed -n 's/^[[:space:]]*path = //p' "$test_root/.config/hypr/hyprpaper.conf" | head -1)
+[[ "$drive_copy" == "$test_root/.local/share/set-theme/wallpapers/ayu-light."*.png \
+  && "$(<"$drive_copy")" == drive ]] \
+  || fail "set-theme did not use the Drive wallpaper: $drive_copy"
+[[ -z "$(ls -A "$test_root/cwd")" ]] \
+  || fail "set-theme left files in the working directory: $(ls -A "$test_root/cwd")"
+
 echo "set-theme wallpaper tests passed"

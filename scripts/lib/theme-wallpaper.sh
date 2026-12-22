@@ -2,7 +2,8 @@
 
 wallpaper_dir="$HOME/Pictures/Wallpaper"
 
-# Defaults are filenames relative to $wallpaper_dir. The command-line option
+# Defaults are filenames relative to $wallpaper_dir, used when Google Drive has
+# no image for the theme (see drive-wallpaper.sh). The command-line option
 # can override an association for one invocation.
 declare -A theme_wallpapers=(
   [everforest-dark-medium]="autumn-river-everforest-gruvbox.jpg"
@@ -92,7 +93,11 @@ desktop_theme_missing_assets() {
   local path package_path browser_profile_root
   local browser_profile_present=0
 
-  if [[ -z "$wallpaper_path" || ! -f "$wallpaper_path" ]]; then
+  # An image known to be in Google Drive (lib/drive-wallpaper.sh, optional
+  # here) is copied when the theme is selected.
+  if [[ -z "$wallpaper_path" || ! -f "$wallpaper_path" ]] \
+    && ! { declare -F drive_wallpaper_available >/dev/null \
+      && drive_wallpaper_available "$slug" "${theme_wallpapers[$slug]:-}"; }; then
     printf 'Wallpaper: %s\n' \
       "$HOME/Pictures/Wallpaper/${theme_wallpapers[$slug]}"
   fi
@@ -402,6 +407,17 @@ install_greeter_wallpaper() {
   # The greeter user only ever needs to read it.
   chmod a+r -- "$dest" 2>/dev/null
   return 0
+}
+
+# Set the picture on every macOS desktop. Bounded, because the first use waits
+# on a permission dialog that nobody may be there to answer. Spaces other than
+# the current one keep theirs; System Events cannot reach them.
+apply_macos_wallpaper() {
+  drive_wallpaper_bounded 60 osascript - "$1" >/dev/null 2>&1 <<'OSA'
+on run argv
+  tell application "System Events" to tell every desktop to set picture to (item 1 of argv)
+end run
+OSA
 }
 
 read_hyprpaper_fit_mode() {

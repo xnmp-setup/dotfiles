@@ -50,6 +50,8 @@ source "$set_theme_script_dir/lib/scrivo-theme.sh"
 source "$set_theme_script_dir/lib/youtube-music-theme.sh"
 # shellcheck source=lib/windows-theme.sh
 source "$set_theme_script_dir/lib/windows-theme.sh"
+# shellcheck source=lib/drive-wallpaper.sh
+source "$set_theme_script_dir/lib/drive-wallpaper.sh"
 
 # Under WSL, the Windows user profile; empty elsewhere. Gates every
 # Windows-side section below.
@@ -92,6 +94,9 @@ list_desktop_themes() {
   local mode="${1:-}" format="${2:-title}"
   local theme title wallpaper_path missing_assets
 
+  # A machine that has never listed Drive does so once here; afterwards the
+  # saved listing is used, refreshed by each theme switch.
+  drive_wallpaper_load || drive_wallpaper_refresh || true
   while IFS= read -r theme; do
     if [[ "$mode" == light ]]; then
       desktop_theme_is_light "$theme" || continue
@@ -240,7 +245,17 @@ wallpaper_request="${theme_wallpapers[$slug]:-}"
 (( wallpaper_override_set )) && wallpaper_request="$wallpaper_override"
 wallpaper_path=""
 wallpaper_resolution_error=""
-if (( wallpaper_override_set )) || [[ -n "$wallpaper_request" ]]; then
+# Google Drive's image for the theme comes first (lib/drive-wallpaper.sh); the
+# local association covers machines and themes without one.
+if (( ! wallpaper_override_set )) && [[ -n "$wallpaper_request" ]]; then
+  drive_wallpaper_refresh || true
+  if drive_wallpaper_resolve "$slug" "$wallpaper_request"; then
+    wallpaper_path=$drive_wallpaper_path
+    [[ -z "$drive_wallpaper_error" ]] \
+      || echo "Wallpaper: $drive_wallpaper_error; using the last copy" >&2
+  fi
+fi
+if (( wallpaper_override_set )) || [[ -n "$wallpaper_request" && -z "$wallpaper_path" ]]; then
   if ! wallpaper_path=$(resolve_wallpaper "$wallpaper_request"); then
     if (( wallpaper_override_set )); then
       # An explicit choice is part of the requested operation. Validate it
@@ -1076,6 +1091,17 @@ if [[ -n "$wallpaper_path" ]]; then
       reload+=("Hyprpaper: restart if running outside this session; Hyprlock: next lock")
     fi
     ((changed++))
+  fi
+
+  # macOS (osascript exists nowhere else). The first run asks for permission
+  # to control System Events.
+  if command -v osascript &>/dev/null; then
+    if apply_macos_wallpaper "$wallpaper_path"; then
+      echo "  ✓ macOS wallpaper → $(basename "$wallpaper_path")"
+      ((changed++))
+    else
+      skipped+=("macOS wallpaper (System Events refused; allow it under Privacy & Security > Automation)")
+    fi
   fi
 elif [[ -n "$wallpaper_resolution_error" ]]; then
   skipped+=("Wallpaper ($wallpaper_resolution_error)")

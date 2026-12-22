@@ -82,6 +82,19 @@ reads muddy.
   per-site themes re-derived from the active theme on every switch, using the
   `cssFilter` engine. Site themes added in Dark Reader's own UI are not kept.
 
+## Wallpapers
+
+- Google Drive's `My Drive/Pictures/Wallpaper/Theme` holds the shared images,
+  one per theme, named after its slug (`catppuccin-mocha.png`; jpg, png or
+  webp). To change a theme's wallpaper everywhere, replace the image there and
+  run `set-theme` again. See `scripts/lib/drive-wallpaper.sh`.
+- `set-theme` copies the image to `~/.local/share/set-theme/wallpapers` and
+  uses that copy, so themes keep working while Drive is offline.
+- Without a Drive image, the filename in `scripts/lib/theme-wallpaper.sh` is
+  used from `~/Pictures/Wallpaper`. The same filename can be a different
+  picture there, so that folder is never written to.
+- Catppuccin Lavender shares Catppuccin Latte's image.
+
 ## Fonts / display
 
 - QD-OLED monitors have a non-RGB-stripe subpixel layout. Use grayscale
