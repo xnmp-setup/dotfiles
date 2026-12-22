@@ -100,3 +100,9 @@ reads muddy.
 - QD-OLED monitors have a non-RGB-stripe subpixel layout. Use grayscale
   antialiasing with full hinting; subpixel AA fringes and reads as blurry
   (e.g. lite-xl `renderer.font.load(..., {antialiasing="grayscale"})`).
+- Rex on Windows (`scripts/lib/rex_windows_theme.py`): ClearType blends each
+  glyph against the opaque palette background and writes `alpha = 1`, which
+  leaves bright `#bg` halos around text on translucent acrylic light terminals
+  (`use_transparent_terminal_background = true`, `background_opacity < 1`).
+  `set-theme` toggles `[win32] use_cleartype_in_terminal_text` to `false` on
+  light themes (grayscale AA) and `true` on dark themes.

@@ -57,8 +57,13 @@ dark_theme_color_palette = juniper_smoke
 # light_theme_color_palette = default_light
 use_transparent_background = true
 
+[win32]
+# use_cleartype_in_terminal_text = true
+window_backdrop = acrylic
+
 [palettes.mine]
 dark_theme_color_palette = keep_me
+use_cleartype_in_terminal_text = keep_me
 [modes]
 light_theme_color_palette = keep_me_too
 '
@@ -98,8 +103,9 @@ p="$rex/palettes/tokyo_night.ini"
 [[ "$(ini_get "$rex/config.ini" dark_theme_color_palette)" == tokyo_night ]] \
   || fail "dark slot not selected"
 expected=${config_text/dark_theme_color_palette = juniper_smoke/dark_theme_color_palette = tokyo_night}
+expected=${expected/\# use_cleartype_in_terminal_text = true/use_cleartype_in_terminal_text = true}
 [[ "$(cat "$rex/config.ini")" == "${expected%$'\n'}" ]] \
-  || fail "config: lines other than the dark slot changed:"$'\n'"$(diff <(printf '%s' "$expected") "$rex/config.ini")"
+  || fail "config: lines other than the dark slot and ClearType changed:"$'\n'"$(diff <(printf '%s' "$expected") "$rex/config.ini")"
 
 # --- unchanged run rewrites nothing ---
 touch -t 200001010000 "$rex/config.ini" "$p"
@@ -109,29 +115,50 @@ rex_windows_set_theme "$rex" "$ghostty" "$css" tokyo-night <<<"$rows" || fail "r
 [[ ! "$rex/config.ini" -nt "$test_root/marker" && ! "$p" -nt "$test_root/marker" ]] \
   || fail "rerun rewrote unchanged files"
 
-# --- light theme: enables the commented example, keeps "auto", sections untouched ---
+# --- light theme: enables the commented example, disables ClearType, keeps "auto", sections untouched ---
 rex_windows_set_theme "$rex" "$ghostty" "$css" flexoki-light <<<"$rows" || fail "light: $rex_windows_theme_error"
 expected=${expected/\# light_theme_color_palette = default_light/light_theme_color_palette = flexoki_light}
+expected=${expected/use_cleartype_in_terminal_text = true/use_cleartype_in_terminal_text = false}
 [[ "$(cat "$rex/config.ini")" == "${expected%$'\n'}" ]] \
   || fail "light: unexpected config:"$'\n'"$(diff <(printf '%s' "$expected") "$rex/config.ini")"
 
-# --- pinned theme follows the mode; missing slot inserted before first section ---
+# --- switching back to dark re-enables ClearType ---
+rex_windows_set_theme "$rex" "$ghostty" "$css" tokyo-night <<<"$rows" || fail "dark again: $rex_windows_theme_error"
+expected=${expected/use_cleartype_in_terminal_text = false/use_cleartype_in_terminal_text = true}
+[[ "$(cat "$rex/config.ini")" == "${expected%$'\n'}" ]] \
+  || fail "dark again: unexpected config:"$'\n'"$(diff <(printf '%s' "$expected") "$rex/config.ini")"
+
+# --- pinned theme follows the mode; missing slot inserted before first section; missing [win32] appended ---
 new_rex pinned
 printf 'theme = dark # pinned\nfont_size = 11\n[shells.wsl]\nname = WSL\n' >"$rex/config.ini"
 rex_windows_set_theme "$rex" "$ghostty" "$css" flexoki-light <<<"$rows" || fail "pinned: $rex_windows_theme_error"
-[[ "$(cat "$rex/config.ini")" == $'theme = light\nfont_size = 11\nlight_theme_color_palette = flexoki_light\n[shells.wsl]\nname = WSL' ]] \
+[[ "$(cat "$rex/config.ini")" == $'theme = light\nfont_size = 11\nlight_theme_color_palette = flexoki_light\n[shells.wsl]\nname = WSL\n[win32]\nuse_cleartype_in_terminal_text = false' ]] \
   || fail "pinned: $(cat "$rex/config.ini")"
+
+# --- [win32] present without ClearType key inserts it inside [win32] ---
+new_rex win32-no-key
+printf 'version = 2\nlight_theme_color_palette = x\n[win32]\napp_icon = vibe\n' >"$rex/config.ini"
+rex_windows_set_theme "$rex" "$ghostty" "$css" flexoki-light <<<"$rows" || fail "win32-no-key"
+[[ "$(cat "$rex/config.ini")" == $'version = 2\nlight_theme_color_palette = flexoki_light\n[win32]\nuse_cleartype_in_terminal_text = false\napp_icon = vibe' ]] \
+  || fail "win32-no-key: $(cat "$rex/config.ini")"
+
+# --- dotted win32.use_cleartype_in_terminal_text in global section updated in place ---
+new_rex dotted
+printf 'version = 2\nwin32.use_cleartype_in_terminal_text = true\nlight_theme_color_palette = x\n' >"$rex/config.ini"
+rex_windows_set_theme "$rex" "$ghostty" "$css" flexoki-light <<<"$rows" || fail "dotted"
+[[ "$(cat "$rex/config.ini")" == $'version = 2\nwin32.use_cleartype_in_terminal_text = false\nlight_theme_color_palette = flexoki_light' ]] \
+  || fail "dotted: $(cat "$rex/config.ini")"
 
 # --- CRLF config keeps CRLF; file without trailing newline ---
 new_rex crlf
 printf 'version = 2\r\ndark_theme_color_palette = x\r\n' >"$rex/config.ini"
 rex_windows_set_theme "$rex" "$ghostty" "$css" tokyo-night <<<"$rows" || fail "crlf"
-[[ "$(cat "$rex/config.ini")" == $'version = 2\r\ndark_theme_color_palette = tokyo_night\r' ]] \
+[[ "$(cat "$rex/config.ini")" == $'version = 2\r\ndark_theme_color_palette = tokyo_night\r\n[win32]\r\nuse_cleartype_in_terminal_text = true\r' ]] \
   || fail "crlf: $(od -c "$rex/config.ini" | head)"
 new_rex nonl
 printf 'version = 2' >"$rex/config.ini"
 rex_windows_set_theme "$rex" "$ghostty" "$css" tokyo-night <<<"$rows" || fail "no newline"
-[[ "$(cat "$rex/config.ini")" == $'version = 2\ndark_theme_color_palette = tokyo_night' ]] \
+[[ "$(cat "$rex/config.ini")" == $'version = 2\ndark_theme_color_palette = tokyo_night\n[win32]\nuse_cleartype_in_terminal_text = true' ]] \
   || fail "no newline: $(cat "$rex/config.ini")"
 
 # --- refusals leave config.ini byte-identical ---
