@@ -1,6 +1,6 @@
 # CLI reference (`scripts/image_gen.py`)
 
-This file covers CLI mode, including the preferred local wallpaper workflow. Read it for desktop wallpaper requests or when the user explicitly asks to use `scripts/image_gen.py` / CLI / API / model controls, including an explicit model choice.
+This file covers CLI mode, the OpenAI API route. Nano Banana 3 is the skill's default (see `SKILL.md`). Read this file when the user explicitly asks to use `scripts/image_gen.py` / CLI / API / model controls, including an explicit model choice.
 
 `generate-batch` is a CLI subcommand in this fallback path. It is not a top-level mode of the skill.
 The word `batch` in a user request is not CLI opt-in by itself.
@@ -35,7 +35,7 @@ Run subsequent requests directly with `"$IMAGE_GEN_PYTHON"`; do not use a tempor
 "$IMAGE_GEN_PYTHON" -c 'import openai; from PIL import Image'
 ```
 
-Desktop wallpapers default to the API path, `3440x1440`, `high` quality and PNG. Generate to a unique `output/imagegen/` filename, inspect and verify dimensions, then move only the selected image to `~/Pictures/Wallpaper/`. Keep `.prompt.txt` files in `output/imagegen/`. Honor explicit destinations and avoid overwriting existing wallpapers. See the local wallpaper workflow in `SKILL.md`.
+For desktop wallpapers made with the OpenAI API, use `3440x1440`, `high` quality and PNG. Generate to a unique `output/imagegen/` filename, inspect and verify dimensions, then move only the selected image to `~/Pictures/Wallpaper/`. Keep `.prompt.txt` files in `output/imagegen/`. Honor explicit destinations and avoid overwriting existing wallpapers. See the local wallpaper workflow in `SKILL.md`.
 
 ## Quick start
 

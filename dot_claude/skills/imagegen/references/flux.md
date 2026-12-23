@@ -1,6 +1,6 @@
 # FLUX / Black Forest Labs
 
-Use only when the user selects FLUX or continues an established FLUX task. OpenAI remains the default. This workflow was verified on 2026-10-11; verify current model availability, request fields and pricing before a paid request.
+Use only when the user selects FLUX or continues an established FLUX task. Nano Banana 3 remains the default. This workflow was verified on 2026-10-11; verify current model availability, request fields and pricing before a paid request.
 
 ## Credential and setup
 
