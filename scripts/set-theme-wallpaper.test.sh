@@ -93,7 +93,7 @@ grep -Fq -- '--background-secondary-alt: #2a2a37;' \
 # entries that leave individual applications on the previous theme.
 omarchy_themes=(
   kanagawa tokyo-night hackerman ethereal flexoki-light ayu-light osaka-jade artzen
-  infernium-dark mapquest sakura sunset catppuccin-lavender rapture-light-lagoon teal-lagoon rose-pine-dawn
+  infernium-dark mapquest sakura sunset catppuccin-lavender rapture-light-lagoon teal-lagoon rose-pine-dawn canopy
 )
 for omarchy_slug in "${omarchy_themes[@]}"; do
   omarchy_title=${theme_titles[$omarchy_slug]:-}
@@ -190,6 +190,7 @@ mkdir -p "$test_root/.config/hypr" \
 touch "$test_root/Pictures/Wallpaper/planet_with_sunrise.png"
 touch "$test_root/Pictures/Wallpaper/rapture-light-lagoon-tropical-reef.png"
 touch "$test_root/Pictures/Wallpaper/teal-lagoon.png"
+touch "$test_root/Pictures/Wallpaper/canopy.png"
 touch "$test_root/Pictures/Wallpaper/custom.photo.jpg"
 touch "$test_root/Pictures/Wallpaper/omarchy-kanagawa.jpg"
 touch "$test_root/Pictures/Wallpaper/tokyo-night-cyberpunk-megastructure-3440x1440.png"
@@ -673,6 +674,7 @@ jq -e '.enabled == true and .theme.mode == 0 and
 omarchy_cases=(
   'rapture-light-lagoon|Rapture Light Lagoon|light|rapture-light-lagoon-tropical-reef.png|#14758f|#f0f9fd|#223d50|#c7e9f4'
   'teal-lagoon|Teal Lagoon|light|teal-lagoon.png|#0e7a73|#edf7f4|#1d3a37|#bde6dc'
+  'canopy|Canopy|dark|canopy.png|#bcc455|#12160f|#e4e2cc|#343d20'
   'kanagawa|Kanagawa|dark|omarchy-kanagawa.jpg|#7e9cd8|#1f1f28|#dcd7ba|#363646'
   'tokyo-night|Tokyo Night|dark|tokyo-night-cyberpunk-megastructure-3440x1440.png|#7aa2f7|#1a1b26|#a9b1d6|#292e42'
   'hackerman|Hackerman|dark|hackerman-phosphor-rift-3440x1440.png|#82fb9c|#0b0c16|#ddf7ff|#1f253a'
@@ -750,6 +752,7 @@ assert(theme.window_opacity(0.93) == expected_opacity, 'window opacity must foll
 local focused = {
   ['rapture-light-lagoon'] = { '007fc4', '005ca8' },
   ['teal-lagoon'] = { '00968c', '0b6f8a' },
+  ['canopy'] = { 'd6db5a', 'e0a24e' },
   ['catppuccin-lavender'] = { '8554ce', 'b452a3' },
 }
 local gradient = theme.active_gradient()
@@ -862,7 +865,7 @@ fi
 cmp -s "$test_root/before-ambiguous.conf" "$test_root/.config/hypr/hyprpaper.conf" \
   || fail "an ambiguous theme prefix partially changed the Hyprpaper config"
 assert_contains "$test_root/ambiguous.out" \
-  "Theme prefix 'c' is ambiguous: catppuccin-latte, catppuccin-lavender, catppuccin-mocha, cosmic-dusk"
+  "Theme prefix 'c' is ambiguous: canopy, catppuccin-latte, catppuccin-lavender, catppuccin-mocha, cosmic-dusk"
 
 run_set_theme cosmic-dusk --wallpaper custom.photo > "$test_root/override.out"
 override_path="$test_root/Pictures/Wallpaper/custom.photo.jpg"

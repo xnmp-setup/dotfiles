@@ -1,0 +1,29 @@
+[meta]
+version = 1
+name = "Canopy"
+description = "Forest-shade surfaces with lit-leaf accents"
+variant = "dark"
+
+[colors.core]
+background = "#12160f"
+foreground = "#e4e2cc"
+secondary_background = "#1b2116"
+border = "#3a4429"
+accent = "#bcc455"
+
+[colors.accents]
+blue = "#8fafb0"
+green = "#8fb56a"
+magenta = "#cf9a86"
+orange = "#bcc455"
+purple = "#cf9a86"
+red = "#e0705a"
+yellow = "#e0b15a"
+cyan = "#7fb596"
+
+[colors.list.item.selection]
+background = { name = "#343d20", opacity = 0.9 }
+secondary_background = "#262e1c"
+
+[colors.list.item.hover]
+background = { name = "#3a4429", opacity = 0.45 }

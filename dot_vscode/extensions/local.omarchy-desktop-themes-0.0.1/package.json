@@ -108,6 +108,11 @@
         "path": "./themes/teal-lagoon-color-theme.json"
       },
       {
+        "label": "Canopy",
+        "uiTheme": "vs-dark",
+        "path": "./themes/canopy-color-theme.json"
+      },
+      {
         "label": "Rose Pine Dawn",
         "uiTheme": "vs",
         "path": "./themes/rose-pine-dawn-color-theme.json"

@@ -1,0 +1,62 @@
+/** Canopy — forest-shade surfaces, pale straw ink, and lit-leaf accents. */
+[data-theme="canopy"] {
+  color-scheme: dark;
+  --theme-name: "Canopy";
+  --theme-description: "Forest-shade surfaces with lit-leaf accents";
+  --theme-order: 43;
+  --accent: #bcc455;
+  --accent-light: #d0d87a;
+  --accent-dark: #939b36;
+  --text-primary: #e4e2cc;
+  --text-secondary: #c9c9ae;
+  --text-tertiary: #a3a688;
+  --text-on-accent: #12160f;
+  --background-solid: #12160f;
+  --background-mica: #12160f;
+  --background-acrylic: #12160f;
+  --background-card: #1b2116;
+  --background-card-secondary: #262e1c;
+  /* Opaque surfaces for compositor tabs and native greeter controls. */
+  --desktop-surface: #1b2116;
+  --desktop-border: #3a4429;
+  /* Saturated compositor focus, separate from quieter application accents. */
+  --desktop-focus: #d6db5a;
+  --desktop-focus-secondary: #e0a24e;
+  --desktop-focus-width: 3;
+  --miller-bg: #0c0f0a;
+  --content-bg: #12160f;
+  --surface-stroke: rgba(58, 68, 41, 0.7);
+  --surface-stroke-flyout: rgba(58, 68, 41, 0.85);
+  --divider: rgba(58, 68, 41, 0.55);
+  --control-fill: rgba(188, 196, 85, 0.06);
+  --control-fill-secondary: rgba(188, 196, 85, 0.1);
+  --control-fill-tertiary: rgba(188, 196, 85, 0.04);
+  --control-fill-disabled: rgba(188, 196, 85, 0.025);
+  --subtle-fill: transparent;
+  --subtle-fill-secondary: rgba(188, 196, 85, 0.1);
+  --subtle-fill-tertiary: rgba(188, 196, 85, 0.05);
+  --control-stroke: rgba(58, 68, 41, 0.8);
+  --control-stroke-secondary: rgba(58, 68, 41, 0.55);
+  --address-bar-bg: rgba(188, 196, 85, 0.06);
+  --address-bar-stroke: rgba(58, 68, 41, 0.75);
+  --address-bar-highlight: rgba(188, 196, 85, 0.03);
+  --address-bar-bg-hover: rgba(188, 196, 85, 0.1);
+  --address-bar-stroke-hover: rgba(163, 166, 136, 0.8);
+  --focus-stroke-outer: #bcc455;
+  --focus-stroke-inner: #12160f;
+  --system-critical: #e0705a;
+  --system-success: #8fb56a;
+  --system-caution: #e0b15a;
+  --shadow-flyout: 0 8px 24px rgba(5, 7, 4, 0.52), 0 2px 8px rgba(5, 7, 4, 0.3);
+  --shadow-dialog: 0 32px 64px rgba(5, 7, 4, 0.62), 0 4px 24px rgba(5, 7, 4, 0.36);
+  --shadow-tooltip: 0 4px 12px rgba(5, 7, 4, 0.45);
+  --shadow-card: 0 1px 4px rgba(5, 7, 4, 0.22), 0 0 1px rgba(5, 7, 4, 0.16);
+  --shadow-subtle: 0 1px 2px rgba(5, 7, 4, 0.16);
+  --mica-overlay: linear-gradient(170deg, rgba(188, 196, 85, 0.025), transparent 45%, rgba(143, 181, 106, 0.02));
+  --sidebar-opacity: 1;
+  --toolbar-opacity: 1;
+  --content-opacity: 1;
+  --titlebar-opacity: 1;
+  --statusbar-opacity: 1;
+  --icon-folder: #e0b15a;
+}
