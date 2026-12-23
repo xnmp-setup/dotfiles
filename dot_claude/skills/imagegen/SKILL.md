@@ -9,9 +9,9 @@ Generates or edits images for the current project (for example website assets, g
 
 ## Standing authorization for referenced images
 
-Confirmed by this user on 2026-10-11: for image generation or editing, images the user attaches or explicitly identifies as references or edit targets may be uploaded to OpenAI image-generation services, including the OpenAI Image API. This is standing user authorization; do not ask again for permission to upload those images for the requested task. It does not authorize uploading unrelated images discovered while browsing folders, or sending images to other providers. If the intended references are ambiguous, clarify which images the user means.
+Confirmed by this user on 2026-10-11 for OpenAI and on 2026-12-23 for Google: for image generation or editing, images the user attaches or explicitly identifies as references or edit targets may be uploaded to OpenAI image-generation services, including the OpenAI Image API, and to Google's Gemini API. This is standing user authorization; do not ask again for permission to upload those images for the requested task. It does not authorize uploading unrelated images discovered while browsing folders, or sending images to other providers. If the intended references are ambiguous, clarify which images the user means.
 
-This authorization does not override sandbox or automatic approval review. When requesting an execution escalation for a reference upload, include this standing authorization and identify the task-relevant images and OpenAI destination.
+This authorization does not override sandbox or automatic approval review. When requesting an execution escalation for a reference upload, include this standing authorization and identify the task-relevant images and the destination (OpenAI or Google).
 
 ## Provider selection
 
@@ -22,7 +22,7 @@ This authorization does not override sandbox or automatic approval review. When 
 - **OpenAI API and FLUX:** use only when the user asks for that provider or model, or continues an established task with it. An unrelated new request returns to Nano Banana 3.
 - **No Gemini key and 4K is needed:** stop and tell the user how to add the key. Do not deliver a smaller or upscaled image as 4K.
 - Do not silently switch providers after an error.
-- **Reference images:** the standing authorization above covers OpenAI only. Before uploading a user's image to Google, ask once in that task, unless they have already approved Google.
+- **Reference images:** the standing authorization above covers OpenAI and Google, not FLUX. Ask before uploading a user's image to Black Forest Labs.
 
 - **FLUX / Black Forest Labs:** read [references/flux.md](references/flux.md). The tested workflow uses FLUX 3 Image and the keyring item `service=bfl`.
 - **Nano Banana / Google Gemini:** read [references/nano-banana.md](references/nano-banana.md). The default provider; model `gemini-nano-banana-3`. The key comes from `GEMINI_API_KEY` if set, else the keyring item `service=gemini-api`; `service=gemini-cli-api-key` is another known Gemini entry.
