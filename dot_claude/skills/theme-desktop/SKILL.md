@@ -44,7 +44,7 @@ The palette must be cohesive — all colors should feel like they belong to the 
 
 ### 4. Generate theme files
 
-Create theme files for all eleven apps using the palette. Read the existing themes/configs as format reference before writing.
+Create theme files for every app below using the palette. Read the existing themes/configs as format reference before writing.
 
 #### Ghostty (`~/.config/ghostty/themes/{theme-name}`)
 
@@ -52,35 +52,11 @@ No file extension. Key-value format with 16 palette entries, background, foregro
 
 Reference: read any file in `~/.config/ghostty/themes/` for the exact format.
 
-#### WezTerm (`~/.config/wezterm/wezterm.lua`, inline)
-
-WezTerm has no per-theme files — schemes live inline in the `config.color_schemes` table in `wezterm.lua`. Add a new entry keyed by the Title Case theme name:
-
-```lua
-['Theme Name'] = {
-  background = '#...', foreground = '#...',
-  cursor_bg = '#...', cursor_fg = '#...', cursor_border = '#...',
-  selection_bg = '#...', selection_fg = '#...',
-  ansi = { black, red, green, yellow, blue, magenta, cyan, white },      -- palette 0-7
-  brights = { brblack, brred, brgreen, bryellow, brblue, brmagenta, brcyan, brwhite }, -- palette 8-15
-},
-```
-
-Map directly from the Ghostty palette (same 16 colors + background/foreground/cursor/selection). Insert the entry into the existing `config.color_schemes` table; do not duplicate the table.
-
-Reference: read the `config.color_schemes` block in `~/.config/wezterm/wezterm.lua` for the exact format.
-
 #### Tauri Explorer (`~/.config/tauri-explorer/themes/{theme-name}.css`)
 
 CSS custom properties in a `[data-theme="{theme-name}"]` selector. Includes accent, text, background, surface, control, address bar, focus, status, shadow, mica, and opacity variables.
 
 Reference: read any file in `~/.config/tauri-explorer/themes/` for the exact format.
-
-#### Lite XL (`~/.config/lite-xl/colors/{theme-name}.lua`)
-
-Lua module using `style.*` and `style.syntax[*]` with `common.color` for hex values.
-
-Reference: read any file in `~/.config/lite-xl/colors/` for the exact format.
 
 #### Micro (`~/.config/micro/colorschemes/{theme-name}.micro`)
 
@@ -223,33 +199,17 @@ Map the palette: `background` and `secondary_background` from background shades,
 
 Reference: read any file in `~/.local/share/vicinae/themes/` or `/usr/share/vicinae/themes/` for the exact format. Validate with `vicinae theme check <file>`.
 
-#### Powerlevel10k (`~/.config/p10k-themes/{theme-name}.zsh`)
-
-Separate theme override file sourced after `~/.p10k.zsh`. Colors use 256-color indices (0–255). Map the theme palette to the closest 256-color index for each setting. The file overrides only color values — the base `~/.p10k.zsh` is not modified.
-
-After creating the file, symlink it as the current theme:
-```bash
-ln -sf ~/.config/p10k-themes/{theme-name}.zsh ~/.config/p10k-themes/current.zsh
-```
-
-The file includes a `my_git_formatter()` function that overrides the hardcoded git status colors in p10k with theme-matched 256-color indices.
-
-Reference: read any file in `~/.config/p10k-themes/` for the exact format and which settings to override.
-
 ### 5. Apply themes
 
 Update each app's config to use the new theme:
 
 - **Ghostty**: In `~/.config/ghostty/config`, update the `theme = ...` line
-- **WezTerm**: In `~/.config/wezterm/wezterm.lua`, update the `config.color_scheme = '...'` line to the Title Case theme name (must match a key added to `config.color_schemes`)
-- **Lite XL**: In `~/.config/lite-xl/init.lua`, update the `core.reload_module("colors....")` line
 - **Micro**: In `~/.config/micro/settings.json`, update the `"colorscheme"` value
 - **VS Code**: In `~/.config/Code/User/settings.json`, update `"workbench.colorTheme"` value
 - **Zed**: In `~/.config/zed/settings.json`, update the `"theme"` object — set `"mode"` to `"light"` or `"dark"`, and update the corresponding key (`"light"` or `"dark"`) to the theme's display name (the `name` field inside the `themes` array entry, e.g. `"My Theme Dark"`)
 - **Obsidian**: In `~/Vaults/Technical Vault/.obsidian/appearance.json`, update `"cssTheme"` and set `"theme": "moonstone"` for light or `"theme": "obsidian"` for dark. Update `"accentColor"` to the theme's accent hex.
 - **Tauri Explorer**: In `~/.config/tauri-explorer/settings.json`, update the `"theme"` value to the new theme name (matching the CSS filename without extension).
 - **Vicinae**: Run `vicinae theme set {theme-name}` to switch the active theme (updates `~/.config/vicinae/settings.json` automatically). For dark themes, this sets `theme.dark.name`; for light themes, `theme.light.name`.
-- **Powerlevel10k**: Create `~/.config/p10k-themes/{theme-name}.zsh` and symlink it as `current.zsh`.
 - **Chrome**: Do NOT edit settings. `set-theme.sh` packs `~/.local/share/chrome-themes/{theme-name}/` into a signed `.crx` and registers it as a per-user external extension, which Chrome installs silently at its next launch. Just make sure the theme directory exists with a valid `manifest.json`; the packing is handled by the script.
 - **Dark Reader**: `set-theme.sh` downloads the checksum-pinned `xnmp/darkreader` fork release and writes the selected preset to its native bridge. On a new machine, follow the one-time message printed by the script to load `~/.local/share/darkreader-theme-bridge/extension` from `chrome://extensions`; subsequent switches apply automatically.
 
@@ -278,13 +238,11 @@ Tauri Explorer applies internal compositing that shifts theme colors (typically 
 
 List the files created and configs updated. Note that:
 - Ghostty applies on config reload (Ctrl+Shift+,)
-- WezTerm applies on config reload (Ctrl+Shift+,)
-- Lite XL and Micro apply on next launch
+- Micro applies on next launch
 - VS Code: restart VS Code fully (not just reload window) for new extensions to load
 - Zed: theme applies immediately; if not, restart Zed
 - Obsidian: restart Obsidian or toggle theme in Appearance settings
 - Tauri Explorer applies on next launch or window focus
-- Powerlevel10k: run `source ~/.p10k.zsh` or open a new terminal
 - Vicinae: theme applies on next launch or when the window is re-opened
 - Chrome: applies at the next browser launch (`set-theme.sh` offers to restart Chrome when run interactively); the first ever install on a machine may show a one-time consent bubble
 - Dark Reader: applies immediately through the native bridge after the one-time patched-extension install
