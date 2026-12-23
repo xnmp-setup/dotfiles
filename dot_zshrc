@@ -283,7 +283,6 @@ else
   ZSH_PROMPT_ENGINE=p10k
   source ~/.oh-my-zsh/custom/themes/powerlevel10k/powerlevel10k.zsh-theme
   [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
-  [[ ! -f ~/.config/p10k-themes/current.zsh ]] || source ~/.config/p10k-themes/current.zsh
 fi
 
 # --- Secrets ---
@@ -921,10 +920,6 @@ ve() {
 set-theme() {
   bash ~/.local/share/chezmoi/scripts/set-theme.sh "$@"
   # Starship recolours on its own when the terminal palette changes.
-  if [[ $ZSH_PROMPT_ENGINE == p10k && -f ~/.config/p10k-themes/current.zsh ]]; then
-    source ~/.config/p10k-themes/current.zsh && p10k reload 2>/dev/null
-  fi
-  return 0
 }
 
 # Deliberately shadows Orbiton's `o` binary (~/go/bin/o); run it by full path.

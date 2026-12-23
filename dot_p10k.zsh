@@ -367,7 +367,7 @@
     fi
 
     if (( $1 )); then
-      # Styling for up-to-date Git status. Themes in ~/.config/p10k-themes override these by
+      # Styling for up-to-date Git status. A sourced theme file can override these by
       # setting MY_GIT_COLOR_*; they should not redefine this function.
       local       meta=${MY_GIT_COLOR_META:-'%f'}          # default foreground
       local      clean=${MY_GIT_COLOR_CLEAN:-'%76F'}       # green foreground
