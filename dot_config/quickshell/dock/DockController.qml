@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import "DockModel.js" as DockModel
 
@@ -102,12 +103,27 @@ Scope {
             entry.execute();
     }
 
+    // Hiding a window is Hyprland config, not Quickshell: the Lua global
+    // `hide_active_window` (dot_config/hypr/hyprland.lua.tmpl) does what
+    // Super+H does. Without Hyprland a click on the focused app cycles its
+    // windows instead.
+    readonly property bool canHide: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") !== null
+
+    Process {
+        id: hideProcess
+        command: ["hyprctl", "eval", "if hide_active_window then hide_active_window() end"]
+    }
+
     // Primary click. Returns the action taken so the icon can animate a launch.
     function activateApp(key: string): string {
         const wins = root.windowsOf(key);
-        const action = DockModel.clickAction(wins.length, wins.some(win => win.focused));
+        const action = DockModel.clickAction(wins.length, wins.some(win => win.focused), root.canHide);
         if (action === "launch") {
             root.launch(key);
+            return action;
+        }
+        if (action === "hide") {
+            hideProcess.running = true;
             return action;
         }
         const toplevels = wins.map(win => win.toplevel);

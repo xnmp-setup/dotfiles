@@ -1015,10 +1015,14 @@ hl.bind(mainMod .. " + Escape", hl.dsp.window.close())
 -- Hide the focused window to this workspace's hidden special workspace; F1
 -- (Mission Control) reveals it temporarily and sends it back unless chosen,
 -- and its app-switcher key (F3/F4/F6/F7) also brings it back.
-hl.bind(mainMod .. " + H", function()
+local function hide_active_window()
     if expose.is_active() then return end
     app_switcher.hide_active()
-end)
+end
+hl.bind(mainMod .. " + H", hide_active_window)
+-- Global so the dock can hide the focused app on a click of its icon:
+-- `hyprctl eval` runs in this config's Lua state (quickshell/dock/DockController.qml).
+_G.hide_active_window = hide_active_window
 hl.bind(mainMod .. " + F",      hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 hl.bind(mainMod .. " + grave",  hl.dsp.focus({ workspace = "previous_per_monitor" }))
 

@@ -133,6 +133,14 @@ TestCase {
         compare(DockModel.clickAction(undefined, false), "launch");
     }
 
+    function test_click_on_focused_app_hides_it_where_hiding_is_available(): void {
+        compare(DockModel.clickAction(1, true, true), "hide");
+        compare(DockModel.clickAction(3, true, true), "hide");
+        compare(DockModel.clickAction(2, false, true), "focus");
+        compare(DockModel.clickAction(0, false, true), "launch");
+        compare(DockModel.clickAction(2, true, false), "cycle");
+    }
+
     function test_cycling_steps_to_the_next_window_and_wraps(): void {
         compare(DockModel.pickWindow(["w1", "w2", "w3"], 0, []), 1);
         compare(DockModel.pickWindow(["w1", "w2", "w3"], 2, []), 0);

@@ -274,11 +274,15 @@ function buildItems(pins, windows) {
 // What a primary click on an app does.
 //   launch: nothing is running, start it
 //   focus:  it runs but is in the background, bring its last-used window up
-//   cycle:  it already has focus, step to its next window
-function clickAction(windowCount, focused) {
+//   hide:   it already has focus, hide that window (as Super+H does)
+//   cycle:  it already has focus but the desktop cannot hide windows, step to
+//           its next window instead
+function clickAction(windowCount, focused, canHide) {
     if (!(windowCount > 0))
         return "launch";
-    return focused ? "cycle" : "focus";
+    if (!focused)
+        return "focus";
+    return canHide === true ? "hide" : "cycle";
 }
 
 // Picks which of an app's windows a click should activate.
