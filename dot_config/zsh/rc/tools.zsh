@@ -11,11 +11,11 @@ export PAGER="$BAT"
 alias cat="$BAT --plain --tabs 0 --style=grid"
 
 # bun completions
-[ -s "/home/chong/.bun/_bun" ] && source "/home/chong/.bun/_bun"
+[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # --- Editor ---
 export EDITOR='micro'
 export VISUAL='micro'
 
 # OpenClaw Completion
-[[ -f /home/chong/.openclaw/completions/openclaw.zsh ]] && source /home/chong/.openclaw/completions/openclaw.zsh
+[[ -f ~/.openclaw/completions/openclaw.zsh ]] && source ~/.openclaw/completions/openclaw.zsh

@@ -1,56 +1,60 @@
+# Everything the interactive shell is made of: .zshrc and the files it sources.
+_zsh_config_targets=(~/.zshrc ~/.config/zsh)
+
 zss() {
-  local diff
-  diff="$(chezmoi diff ~/.zshrc 2>/dev/null)"
+  local diff choice
+  diff="$(chezmoi diff $_zsh_config_targets 2>/dev/null)"
   if [[ -n "$diff" ]]; then
-    echo "chezmoi has unapplied changes to .zshrc"
+    echo "chezmoi has unapplied changes to the zsh config"
     printf "Apply before sourcing? [y]es / [n]o / [v]iew diff: "
     read -r choice
-    case "$choice" in
-      v|V)
-        echo "$diff"
-        printf "Apply? [y/n]: "
-        read -r choice2
-        [[ "$choice2" == [yY] ]] && chezmoi apply ~/.zshrc
-        ;;
-      y|Y) chezmoi apply ~/.zshrc ;;
-    esac
+    if [[ "$choice" == [vV] ]]; then
+      echo "$diff"
+      printf "Apply? [y/n]: "
+      read -r choice
+    fi
+    [[ "$choice" == [yY] ]] && chezmoi apply $_zsh_config_targets
   fi
   source ~/.zshrc && echo '✅ sourced .zshrc.'
 }
 
+# zse [module]: edit one zsh module (aliases, fzf, ...) or `zshrc` itself in the
+# chezmoi source, then check, apply and source it. No argument: pick from a list.
 zse() {
-  local chez_file="${HOME}/.local/share/chezmoi/dot_zshrc"
-  local target_file="${HOME}/.zshrc"
+  local source_dir="$HOME/.local/share/chezmoi" name="$1"
+  local module_dir="$source_dir/dot_config/zsh/rc" file before
 
-  local checksum_before
-  checksum_before=$(md5sum "$chez_file" 2>/dev/null | cut -d' ' -f1)
+  if [[ -z "$name" ]]; then
+    name=$(print -l zshrc "$module_dir"/*.zsh(N:t:r) \
+      | fzf --height=40% --border --prompt="zsh module > ") || return
+  fi
+  if [[ "$name" == zshrc ]]; then
+    file="$source_dir/dot_zshrc"
+  else
+    file="$module_dir/$name.zsh"
+  fi
+  if [[ ! -f "$file" ]]; then
+    echo "❌ No zsh module '$name' (in $module_dir)." >&2
+    return 1
+  fi
 
-  micro +9999999 "$chez_file"
-
-  local checksum_after
-  checksum_after=$(md5sum "$chez_file" 2>/dev/null | cut -d' ' -f1)
-
-  if [[ "$checksum_before" == "$checksum_after" ]]; then
-    echo "ℹ️  No changes made to dot_zshrc."
+  before=$(<"$file")
+  micro +9999999 "$file"
+  if [[ "$before" == "$(<"$file")" ]]; then
+    echo "ℹ️  No changes made to ${file:t}."
     return
   fi
 
-  if zsh -n "$chez_file"; then
-    if command -v chezmoi >/dev/null 2>&1; then
-      chezmoi apply "$target_file" || {
-        echo "❌ chezmoi apply failed."
-        return 1
-      }
-    else
-      echo "❌ chezmoi is not installed."
-      return 1
-    fi
-    source "$target_file"
-    echo "🚀 Updated, applied, and sourced .zshrc."
-  else
-    echo "❌ Syntax error detected in dot_zshrc! Not applying or sourcing."
+  if ! zsh -n "$file"; then
+    echo "❌ Syntax error in ${file:t}! Not applying or sourcing." >&2
     return 1
   fi
+  chezmoi apply $_zsh_config_targets || {
+    echo "❌ chezmoi apply failed." >&2
+    return 1
+  }
+  source ~/.zshrc
+  echo "🚀 Updated, applied, and sourced ${file:t}."
 }
 
 chz() {

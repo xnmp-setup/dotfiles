@@ -28,7 +28,7 @@ __starship_transient_precmd() {
 }
 add-zsh-hook precmd __starship_transient_precmd
 
-# .zshrc defines zle-line-finish with a plain `zle -N` before this file is
+# rc/keys.zsh defines zle-line-finish with a plain `zle -N` before this file is
 # sourced; add-zle-hook-widget keeps that widget as the first hook. Ctrl-C
 # does not run zle-line-finish, so an interrupted line keeps its full prompt.
 add-zle-hook-widget zle-line-finish __starship_transient_line_finish
