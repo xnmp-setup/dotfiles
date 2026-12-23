@@ -16,7 +16,7 @@ Real API calls require **network access** and an OpenAI API key. `--dry-run` doe
 Use the persistent Python environment and stable skill paths:
 
 ```bash
-export IMAGE_GEN_SKILL_ROOT="${CODEX_HOME:-$HOME/.codex}/skills/.system/imagegen"
+export IMAGE_GEN_SKILL_ROOT="${CODEX_HOME:-$HOME/.codex}/skills/imagegen"
 export IMAGE_GEN="$IMAGE_GEN_SKILL_ROOT/scripts/image_gen.py"
 export IMAGE_GEN_KEYRING="$IMAGE_GEN_SKILL_ROOT/scripts/generate_with_keyring.py"
 export IMAGE_GEN_PYTHON="$HOME/.local/share/imagegen/.venv/bin/python"
