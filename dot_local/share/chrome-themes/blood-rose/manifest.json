@@ -1,0 +1,118 @@
+{
+  "manifest_version": 3,
+  "name": "Blood Rose",
+  "version": "1.0.0",
+  "description": "Night plum surfaces with magnolia-pink accents",
+  "theme": {
+    "colors": {
+      "frame": [
+        22,
+        15,
+        31
+      ],
+      "frame_inactive": [
+        22,
+        15,
+        31
+      ],
+      "frame_incognito": [
+        10,
+        6,
+        16
+      ],
+      "frame_incognito_inactive": [
+        10,
+        6,
+        16
+      ],
+      "toolbar": [
+        29,
+        21,
+        40,
+        0.98
+      ],
+      "background_tab": [
+        22,
+        15,
+        31,
+        0.96
+      ],
+      "tab_text": [
+        230,
+        217,
+        234
+      ],
+      "tab_background_text": [
+        160,
+        143,
+        176
+      ],
+      "bookmark_text": [
+        230,
+        217,
+        234
+      ],
+      "ntp_background": [
+        29,
+        21,
+        40
+      ],
+      "ntp_text": [
+        230,
+        217,
+        234
+      ],
+      "ntp_link": [
+        229,
+        131,
+        181
+      ],
+      "ntp_header": [
+        74,
+        55,
+        96
+      ],
+      "omnibox_background": [
+        38,
+        28,
+        53
+      ],
+      "omnibox_text": [
+        230,
+        217,
+        234
+      ],
+      "toolbar_button_icon": [
+        201,
+        185,
+        211
+      ],
+      "button_background": [
+        229,
+        131,
+        181
+      ]
+    },
+    "tints": {
+      "buttons": [
+        -1,
+        -1,
+        -1
+      ],
+      "frame_incognito": [
+        -1,
+        0.2,
+        0.15
+      ],
+      "frame_incognito_inactive": [
+        -1,
+        0.15,
+        0.1
+      ]
+    },
+    "properties": {
+      "ntp_background_alignment": "center",
+      "ntp_background_repeat": "no-repeat"
+    }
+  }
+}

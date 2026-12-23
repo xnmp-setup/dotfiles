@@ -108,6 +108,11 @@
         "path": "./themes/teal-lagoon-color-theme.json"
       },
       {
+        "label": "Blood Rose",
+        "uiTheme": "vs-dark",
+        "path": "./themes/blood-rose-color-theme.json"
+      },
+      {
         "label": "Canopy",
         "uiTheme": "vs-dark",
         "path": "./themes/canopy-color-theme.json"

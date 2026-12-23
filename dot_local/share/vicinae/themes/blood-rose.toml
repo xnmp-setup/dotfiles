@@ -1,0 +1,29 @@
+[meta]
+version = 1
+name = "Blood Rose"
+description = "Night plum surfaces with magnolia-pink accents"
+variant = "dark"
+
+[colors.core]
+background = "#1d1528"
+foreground = "#e6d9ea"
+secondary_background = "#261c35"
+border = "#4a3760"
+accent = "#e583b5"
+
+[colors.accents]
+blue = "#92a2ec"
+green = "#90b8a0"
+magenta = "#e583b5"
+orange = "#e583b5"
+purple = "#e583b5"
+red = "#ee6b72"
+yellow = "#ddb48c"
+cyan = "#94b8d8"
+
+[colors.list.item.selection]
+background = { name = "#43305a", opacity = 0.9 }
+secondary_background = "#382848"
+
+[colors.list.item.hover]
+background = { name = "#4a3760", opacity = 0.45 }

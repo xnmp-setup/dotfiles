@@ -1,0 +1,62 @@
+/** Blood Rose — night plum surfaces, pale petal ink, and magnolia-pink accents. */
+[data-theme="blood-rose"] {
+  color-scheme: dark;
+  --theme-name: "Blood Rose";
+  --theme-description: "Night plum surfaces with magnolia-pink accents";
+  --theme-order: 42;
+  --accent: #e583b5;
+  --accent-light: #f5a3cb;
+  --accent-dark: #b85c8c;
+  --text-primary: #e6d9ea;
+  --text-secondary: #c9b9d3;
+  --text-tertiary: #a08fb0;
+  --text-on-accent: #1d1528;
+  --background-solid: #1d1528;
+  --background-mica: #1d1528;
+  --background-acrylic: #1d1528;
+  --background-card: #261c35;
+  --background-card-secondary: #382848;
+  /* Opaque surfaces for compositor tabs and native greeter controls. */
+  --desktop-surface: #261c35;
+  --desktop-border: #4a3760;
+  /* Saturated compositor focus, separate from quieter application accents. */
+  --desktop-focus: #f07abb;
+  --desktop-focus-secondary: #8a7cf0;
+  --desktop-focus-width: 3;
+  --miller-bg: #160f1f;
+  --content-bg: #1d1528;
+  --surface-stroke: rgba(74, 55, 96, 0.7);
+  --surface-stroke-flyout: rgba(74, 55, 96, 0.85);
+  --divider: rgba(74, 55, 96, 0.55);
+  --control-fill: rgba(229, 131, 181, 0.06);
+  --control-fill-secondary: rgba(229, 131, 181, 0.1);
+  --control-fill-tertiary: rgba(229, 131, 181, 0.04);
+  --control-fill-disabled: rgba(229, 131, 181, 0.025);
+  --subtle-fill: transparent;
+  --subtle-fill-secondary: rgba(229, 131, 181, 0.1);
+  --subtle-fill-tertiary: rgba(229, 131, 181, 0.05);
+  --control-stroke: rgba(74, 55, 96, 0.8);
+  --control-stroke-secondary: rgba(74, 55, 96, 0.55);
+  --address-bar-bg: rgba(229, 131, 181, 0.06);
+  --address-bar-stroke: rgba(74, 55, 96, 0.75);
+  --address-bar-highlight: rgba(229, 131, 181, 0.03);
+  --address-bar-bg-hover: rgba(229, 131, 181, 0.1);
+  --address-bar-stroke-hover: rgba(160, 143, 176, 0.8);
+  --focus-stroke-outer: #e583b5;
+  --focus-stroke-inner: #1d1528;
+  --system-critical: #ee6b72;
+  --system-success: #90b8a0;
+  --system-caution: #ddb48c;
+  --shadow-flyout: 0 8px 24px rgba(10, 6, 16, 0.52), 0 2px 8px rgba(10, 6, 16, 0.3);
+  --shadow-dialog: 0 32px 64px rgba(10, 6, 16, 0.62), 0 4px 24px rgba(10, 6, 16, 0.36);
+  --shadow-tooltip: 0 4px 12px rgba(10, 6, 16, 0.45);
+  --shadow-card: 0 1px 4px rgba(10, 6, 16, 0.22), 0 0 1px rgba(10, 6, 16, 0.16);
+  --shadow-subtle: 0 1px 2px rgba(10, 6, 16, 0.16);
+  --mica-overlay: linear-gradient(170deg, rgba(229, 131, 181, 0.025), transparent 45%, rgba(144, 184, 160, 0.02));
+  --sidebar-opacity: 1;
+  --toolbar-opacity: 1;
+  --content-opacity: 1;
+  --titlebar-opacity: 1;
+  --statusbar-opacity: 1;
+  --icon-folder: #ddb48c;
+}
