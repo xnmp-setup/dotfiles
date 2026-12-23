@@ -13,10 +13,9 @@ and danger colours, the shared palette source for the other apps), then points
 the slot for the theme's mode at the current one.
 
 Rex also rewrites config.ini itself (its Settings page saves there), so only
-the palette slot, [win32] use_cleartype_in_terminal_text (off on light themes
-to avoid ClearType's opaque-background halo over translucent acrylic; on for
-dark themes), and a pinned "theme" key are changed; every other line, comment
-and section is kept, and the file is only rewritten when something changed.
+the palette slot and a pinned "theme" key are changed; every other line,
+comment and section is kept, and the file is only rewritten when something
+changed.
 
   python3 -I rex_windows_theme.py apply <rex-dir> <ghostty-dir> <css-dir> <current-slug>
       stdin: "slug<TAB>title<TAB>light|dark" per theme (the current one included)
@@ -140,67 +139,10 @@ def palette_ini(title, mode, ghostty, css_text):
 
 
 SECTION = re.compile(r"^\s*\[([^\]]*)\]\s*$")
-CLEARTYPE_KEY = "use_cleartype_in_terminal_text"
 
 
 def _value(line):
     return line.split("=", 1)[1].split("#", 1)[0].strip()
-
-
-def set_terminal_cleartype(text, enabled):
-    """config.ini text with [win32] use_cleartype_in_terminal_text = true|false.
-
-    Rex's ClearType pass blends against the opaque palette background and writes
-    alpha = 1 on touched pixels; over a translucent light terminal that leaves
-    bright halos around every glyph, while dark themes stay clean. Toggling this
-    keeps grayscale AA on light themes and ClearType on dark themes.
-    """
-    newline = "\r\n" if "\r\n" in text else "\n"
-    lines = text.splitlines(keepends=True)
-    value = "true" if enabled else "false"
-
-    bare_active = re.compile(r"^\s*" + CLEARTYPE_KEY + r"\s*=")
-    bare_commented = re.compile(r"^#\s?" + CLEARTYPE_KEY + r"\s*=")
-    dotted_active = re.compile(r"^\s*win32\." + CLEARTYPE_KEY + r"\s*=")
-    dotted_commented = re.compile(r"^#\s?win32\." + CLEARTYPE_KEY + r"\s*=")
-
-    section = ""
-    win32_header = None
-    active_at = commented_at = None
-    active_prefix = commented_prefix = ""
-    for i, line in enumerate(lines):
-        header = SECTION.match(line)
-        if header:
-            name = header.group(1).strip()
-            section = "" if name in ("", "*") else name
-            if section == "win32" and win32_header is None:
-                win32_header = i
-            continue
-        if section == "win32":
-            if bare_active.match(line) and active_at is None:
-                active_at, active_prefix = i, ""
-            elif bare_commented.match(line) and commented_at is None:
-                commented_at, commented_prefix = i, ""
-        elif section == "":
-            if dotted_active.match(line) and active_at is None:
-                active_at, active_prefix = i, "win32."
-            elif dotted_commented.match(line) and commented_at is None:
-                commented_at, commented_prefix = i, "win32."
-
-    if active_at is not None:
-        lines[active_at] = f"{active_prefix}{CLEARTYPE_KEY} = {value}{newline}"
-    elif commented_at is not None:
-        lines[commented_at] = f"{commented_prefix}{CLEARTYPE_KEY} = {value}{newline}"
-    elif win32_header is not None:
-        if not lines[win32_header].endswith("\n"):
-            lines[win32_header] += newline
-        lines.insert(win32_header + 1, f"{CLEARTYPE_KEY} = {value}{newline}")
-    else:
-        if lines and not lines[-1].endswith("\n"):
-            lines[-1] += newline
-        lines.append(f"[win32]{newline}")
-        lines.append(f"{CLEARTYPE_KEY} = {value}{newline}")
-    return "".join(lines)
 
 
 def select_palette(text, pid, mode):
@@ -322,7 +264,6 @@ def apply(rex_dir, ghostty_dir, css_dir, current, rows):
 
         title, mode = rows[current]
         updated = select_palette(config_text, palette_id(current), mode)
-        updated = set_terminal_cleartype(updated, enabled=(mode == "dark"))
         _write_if_changed(config, updated)
     except OSError as error:
         raise Failure(5, f"cannot write in {rex_dir}: {error.strerror or error}")

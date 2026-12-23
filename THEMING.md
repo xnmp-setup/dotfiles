@@ -102,7 +102,11 @@ reads muddy.
   (e.g. lite-xl `renderer.font.load(..., {antialiasing="grayscale"})`).
 - Rex on Windows (`scripts/lib/rex_windows_theme.py`): ClearType blends each
   glyph against the opaque palette background and writes `alpha = 1`, which
-  leaves bright `#bg` halos around text on translucent acrylic light terminals
-  (`use_transparent_terminal_background = true`, `background_opacity < 1`).
-  `set-theme` toggles `[win32] use_cleartype_in_terminal_text` to `false` on
-  light themes (grayscale AA) and `true` on dark themes.
+  can leave faint `#bg` halos around text on translucent acrylic light
+  terminals. Disabling `[win32] use_cleartype_in_terminal_text` is worse on
+  Windows because DirectWrite keeps hinting without a FreeType `NO_HINTING`
+  option, making curved stems look chunky and jagged. Keep ClearType enabled
+  with `use_transparent_terminal_background = true`,
+  `background_opacity = 0.85` (matching WezTerm light themes),
+  `cleartype_gamma = 1.4`, and `cleartype_contrast = 1.0`. `set-theme` leaves
+  `[win32]` settings alone.
