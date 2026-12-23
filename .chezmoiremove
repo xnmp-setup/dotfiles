@@ -55,3 +55,6 @@ Documents/Inbox/SOUL.md
 sk.html
 output/catppuccin-lavender-preview.html
 windows-terminal/settings.json
+
+# Replaced by the imagegen skill, but still loaded wherever it was deployed.
+.claude/skills/nano-banana
