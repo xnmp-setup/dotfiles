@@ -1,9 +1,34 @@
 # Resolve the Gemini key in the host's interactive session. Sandboxed tools
 # inherit it but cannot connect to the host Secret Service over D-Bus.
-if [[ -z "${GEMINI_API_KEY:-}" ]] && command -v secret-tool >/dev/null 2>&1; then
-  _gemini_api_key="$(secret-tool lookup service gemini-api key api-key 2>/dev/null)"
-  [[ -n "$_gemini_api_key" ]] && export GEMINI_API_KEY="$_gemini_api_key"
-  unset _gemini_api_key
+#
+# A shell can start before the login keyring is unlocked: Rex restores its tabs
+# at boot when the user manager lingers. `secret-tool lookup` would then ask for
+# an unlock prompt and could wait forever, leaving a blank terminal. `search`
+# (without --unlock) never prompts; it lists a locked item without its secret.
+# In that case the lookup is repeated before each prompt until the keyring is
+# unlocked. secret-tool comes from libsecret; without it this is all skipped.
+__gemini_key_load() {
+  local found
+  local -a secret
+  if [[ -z ${GEMINI_API_KEY:-} ]]; then
+    # The timeout covers a Secret Service that accepts the call but never replies.
+    found="$(timeout 2 secret-tool search service gemini-api key api-key 2>/dev/null)"
+    secret=(${(M)${(f)found}:#secret = ?*})
+    if (( $#secret )); then
+      export GEMINI_API_KEY="${secret[1]#secret = }"
+    elif [[ -n $found ]]; then
+      return 0  # stored but locked: keep the hook and try again
+    fi
+  fi
+  add-zsh-hook -d precmd __gemini_key_load
+  unfunction __gemini_key_load
+}
+if [[ -z ${GEMINI_API_KEY:-} ]] && (( $+commands[secret-tool] && $+commands[timeout] )); then
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd __gemini_key_load
+  __gemini_key_load
+else
+  unfunction __gemini_key_load
 fi
 
 # Prompt engine: Starship where its binary is installed, Powerlevel10k
