@@ -1105,6 +1105,11 @@ function M.new(hl, options)
             return claimed
         end,
 
+        -- The alternative to boot() for a login that restores nothing: with no
+        -- restore to wait for, periodic saves can begin straight away. The old
+        -- snapshot survives until there is a window to save.
+        start_fresh = function() savable = true end,
+
         -- Suppression signal for terminal_grouping and startup_pairing: while a
         -- restore is in flight the windows appearing are ours, already have a
         -- destination, and must not be adopted, grouped or paired by anything

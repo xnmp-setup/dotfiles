@@ -95,6 +95,7 @@ else
     print("[session] disabled: " .. tostring(session_module))
     session = {
         boot = function() return false end,
+        start_fresh = function() end,
         save = function() return hl.dsp.exec_cmd("true") end,
         exit = function() hl.dispatch(hl.dsp.exit()); return hl.dsp.exec_cmd("true") end,
         restore = function() return hl.dsp.exec_cmd("true") end,
@@ -441,6 +442,13 @@ hl.layer_rule({
 ---- AUTOSTART ----
 -------------------
 
+-- Whether login opens app windows: the last session if there is one, otherwise
+-- the terminal, browser and notes. Off, so login gives an empty desktop with only
+-- the bar, dock and background services below. SUPER+CTRL+R still restores the
+-- last session, as long as it is pressed before a new window has been saved
+-- over it (saves run every 30 s; an empty desktop is never saved).
+local OPEN_APPS_AT_LOGIN = false
+
 hl.on("hyprland.start", function()
     hl.exec_cmd("hyprpaper")
     -- Named Quickshell config: its PanelWindow reserves 40 px while visible and
@@ -470,25 +478,29 @@ hl.on("hyprland.start", function()
     -- scratchpad-autohide.sh and imv-splash.sh are gone: both tailed the event
     -- socket through socat to react to focus, which is an `hl.on` handler now.
 
-    -- Rebuild the last session if there is one, and fall back to the fixed
-    -- startup set if there is not. The pcall is the point: a snapshot that is
-    -- missing, truncated or from an older version must leave you with the same
-    -- desktop this config always produced, never with an empty one. That is
-    -- also why boot() runs in-process rather than as an exec — a fire-and-
-    -- forget command that dies takes the whole startup with it, silently.
-    local restored, claimed = pcall(session.boot)
-    if not (restored and claimed) then
-        if not restored then
-            print("[session] restore failed, falling back to the startup set: "
-                .. tostring(claimed))
+    if OPEN_APPS_AT_LOGIN then
+        -- Rebuild the last session if there is one, and fall back to the fixed
+        -- startup set if there is not. The pcall is the point: a snapshot that is
+        -- missing, truncated or from an older version must leave you with the same
+        -- desktop this config always produced, never with an empty one. That is
+        -- also why boot() runs in-process rather than as an exec — a fire-and-
+        -- forget command that dies takes the whole startup with it, silently.
+        local restored, claimed = pcall(session.boot)
+        if not (restored and claimed) then
+            if not restored then
+                print("[session] restore failed, falling back to the startup set: "
+                    .. tostring(claimed))
+            end
+            hl.exec_cmd(default_terminal.launch, { workspace = "1" })
+            hl.exec_cmd("google-chrome-stable", { workspace = "1" })
+            -- Obsidian is launched by the startup pairing module, once Chrome's
+            -- window is up, so the two land next to each other and can be tabbed.
+            -- A restore does not need it: Obsidian is in the snapshot if it was
+            -- open, and pairing would fight the restorer for the same windows.
+            startup_pairing.start()
         end
-        hl.exec_cmd(default_terminal.launch, { workspace = "1" })
-        hl.exec_cmd("google-chrome-stable", { workspace = "1" })
-        -- Obsidian is launched by the startup pairing module, once Chrome's
-        -- window is up, so the two land next to each other and can be tabbed.
-        -- A restore does not need it: Obsidian is in the snapshot if it was
-        -- open, and pairing would fight the restorer for the same windows.
-        startup_pairing.start()
+    else
+        session.start_fresh()
     end
 {{ if eq .chezmoi.hostname "t14s" }}
     -- NixOS laptop: polkit agent is not autostarted by anything else

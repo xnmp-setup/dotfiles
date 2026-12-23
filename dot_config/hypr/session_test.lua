@@ -1600,6 +1600,35 @@ do
 end
 
 do
+    -- A login that deliberately restores nothing: a usable snapshot opens no
+    -- windows and survives the empty desktop, yet saving starts by itself once
+    -- there is something to record.
+    local snapshot = temp_path()
+    local workspace = { id = 1, name = "Base" }
+    local window = { class = "obsidian", title = "V", mapped = true, workspace = workspace,
+        at = { x = 0, y = 0 }, size = { x = 10, y = 10 } }
+    local written = {}
+    local hl, control = fake_hl({ window }, { workspace })
+    local handle = session_restore.new(hl, {
+        snapshot_path = snapshot,
+        shells_path = "/nonexistent-shells.lua",
+        map_path = "/dev/null",
+        write_file = function(_, text) written[#written + 1] = text; return true end,
+        log = function() end,
+    })
+    handle.start_fresh()
+    equal("a fresh start is not a restore", handle.is_restoring(), false)
+    control.windows = {}
+    control.start()
+    control.advance(31000)
+    equal("an empty desktop does not replace the last session", #written, 0)
+    control.windows = { window }
+    control.advance(31000)
+    equal("the first window starts the periodic saves", #written > 0, true)
+    os.remove(snapshot)
+end
+
+do
     -- Sightings: a ghostty tab that is visible now is remembered, so that when
     -- it is later backgrounded the snapshot still knows which workspace it
     -- belongs to. Without this, every non-active tab would land on whichever
