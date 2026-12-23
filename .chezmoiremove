@@ -48,3 +48,10 @@ Documents/Inbox/SOUL.md
 
 # zsh-autocomplete was tried and dropped for fzf-tab (see .chezmoiexternal.toml).
 .oh-my-zsh/custom/plugins/zsh-autocomplete
+
+# Stray files once committed at the repository root, so chezmoi copied them
+# into the home directory. The Windows Terminal settings live in
+# .config/ext-links.
+sk.html
+output/catppuccin-lavender-preview.html
+windows-terminal/settings.json
