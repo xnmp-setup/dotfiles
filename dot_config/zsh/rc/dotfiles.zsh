@@ -3,7 +3,7 @@ _zsh_config_targets=(~/.zshrc ~/.config/zsh)
 
 zss() {
   local diff choice
-  diff="$(chezmoi diff $_zsh_config_targets 2>/dev/null)"
+  diff="$(chezmoi diff --recursive $_zsh_config_targets 2>/dev/null)"
   if [[ -n "$diff" ]]; then
     echo "chezmoi has unapplied changes to the zsh config"
     printf "Apply before sourcing? [y]es / [n]o / [v]iew diff: "
