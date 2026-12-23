@@ -42,10 +42,8 @@ source "$set_theme_script_dir/lib/starship-theme.sh"
 source "$set_theme_script_dir/lib/theme-colors.sh"
 # shellcheck source=lib/theme-state.sh
 source "$set_theme_script_dir/lib/theme-state.sh"
-# shellcheck source=lib/typora-theme.sh
-source "$set_theme_script_dir/lib/typora-theme.sh"
-# shellcheck source=lib/scrivo-theme.sh
-source "$set_theme_script_dir/lib/scrivo-theme.sh"
+# shellcheck source=lib/theme-sections.sh
+source "$set_theme_script_dir/lib/theme-sections.sh"
 # shellcheck source=lib/youtube-music-theme.sh
 source "$set_theme_script_dir/lib/youtube-music-theme.sh"
 # shellcheck source=lib/windows-theme.sh
@@ -197,9 +195,7 @@ list_themes() {
   local -A slugs
   for f in ~/.config/ghostty/themes/* \
            ~/.config/tauri-explorer/themes/*.css \
-           ~/.config/lite-xl/colors/*.lua \
            ~/.config/micro/colorschemes/*.micro \
-           ~/.config/p10k-themes/*.zsh \
            ~/.local/share/chrome-themes/*/manifest.json \
            ~/chrome-themes-*/manifest.json; do
     [[ -f "$f" ]] || continue
@@ -320,95 +316,179 @@ if [[ "$requested_slug" != "$slug" ]]; then
   echo "  matched theme prefix: $requested_slug → $slug"
 fi
 
-# --- WezTerm ---
-# Schemes come from two places: inline entries in config.color_schemes —
-# historically in wezterm.lua, now in wezterm_appearance.lua — and WezTerm's
-# builtin scheme collection. Check the inline table first, then ask wezterm
-# itself for a builtin matching "$title" (builtin names vary per wezterm
-# version, so probe rather than hardcode). The comparison ignores case and
-# punctuation, and tolerates a source-collection suffix, so "Everforest Dark
-# Medium" finds "Everforest Dark Medium (Gogh)". The match is smuggled out
-# through the Lua error message because show-keys has no other output channel.
-# Prints the builtin's real name on success. The sed keeps the line's
-# indentation: inside the appearance module the assignment is indented.
-wez_builtin_scheme() {
-  local want
-  want=$(echo "$1" | tr '[:upper:]' '[:lower:]' | tr -cs '[:alnum:]' ' ' | sed 's/^ *//; s/ *$//')
-  # The sentinel is assembled at runtime ('WEZ'..'MATCH<') so it never appears
-  # literally in argv: wezterm echoes its argv in launch errors, and a literal
-  # sentinel there would be "matched" without the Lua ever running.
-  local probe_lua="status_update_interval=(function()
-    local schemes = wezterm.color.get_builtin_schemes()
-    local function norm(s) return (s:lower():gsub('%W+',' '):gsub('^ +',''):gsub(' +$','')) end
-    for _, suffix in ipairs({'', ' gogh', ' base16', ' terminal sexy'}) do
-      for k in pairs(schemes) do
-        if norm(k) == '$want'..suffix then error('WEZ'..'MATCH<'..k..'>') end
-      end
-    end
-    error('WEZNOMATCH')
-  end)()"
-  # Try every available build: under WSL the Linux wezterm may be the mux-only
-  # install (no wezterm-gui, so show-keys cannot run) while wezterm.exe works.
-  # -n skips the Windows build's config the way /dev/null does for the Linux
-  # build (it cannot open WSL's /dev/null).
-  local -a probes=()
-  command -v wezterm &>/dev/null && probes+=("wezterm --config-file /dev/null")
-  command -v wezterm.exe &>/dev/null && probes+=("wezterm.exe -n")
-  local probe match
-  for probe in "${probes[@]}"; do
-    # wezterm exits non-zero because the probe's error() "fails" the config
-    # override — that is expected, so mask it under pipefail.
-    match=$({ $probe --config "$probe_lua" show-keys 2>&1 || true; } \
-      | grep -m1 -oP 'WEZMATCH<\K[^>]+') && { echo "$match"; return 0; }
-  done
-  return 1
-}
-wez_done=0
-wez_state="$title"
-for config in "$HOME/.config/wezterm/wezterm_appearance.lua" \
-              "$HOME/.config/wezterm/wezterm.lua"; do
-  [[ -f "$config" ]] || continue
-  grep -q "config\.color_scheme = " "$config" || continue
-  wez_scheme=""
-  if grep -qF "['$title']" "$config"; then
-    wez_scheme="$title"
-  else
-    wez_scheme=$(wez_builtin_scheme "$title") || wez_scheme=""
-  fi
-  if [[ -n "$wez_scheme" ]]; then
-    sed -i "s|^\(\s*\)config\.color_scheme = .*|\1config.color_scheme = '$wez_scheme'|" "$config"
-    echo "  ✓ WezTerm → $wez_scheme ($(basename "$config"))"
-    reload+=("WezTerm: Ctrl+Shift+, (reloads config)")
-    ((changed++))
-    wez_done=1
-    wez_state="$wez_scheme"
-  fi
-  break
-done
-if (( ! wez_done )); then
-  skipped+=("WezTerm (no '$title' scheme inline in wezterm config or in wezterm's builtins)")
-fi
+# --- Background sections ---
+# The slow sections, mostly waits on Windows processes. Each is independent of
+# the rest of the script, so they run beside it (lib/theme-sections.sh) and
+# report at theme_sections_finish.
 
-# --- Lite XL ---
-config="$HOME/.config/lite-xl/init.lua"
-if [[ -f "$config" ]]; then
-  if grep -q 'core.reload_module("colors\.' "$config"; then
-    sed -i "s|core.reload_module(\"colors\.[^\"]*\")|core.reload_module(\"colors.$slug\")|" "$config"
-    echo "  ✓ Lite XL → colors.$slug"
-    reload+=("Lite XL: relaunch")
-    ((changed++))
-  elif grep -q 'load_first_theme {' "$config"; then
-    # init.lua now loads themes through a fallback list; the requested theme
-    # goes first and the existing fallbacks keep a missing file from aborting.
-    sed -i "s|load_first_theme { \"[^\"]*\"|load_first_theme { \"$slug\"|" "$config"
-    echo "  ✓ Lite XL → $slug (load_first_theme)"
-    reload+=("Lite XL: relaunch")
+# --- Logitech G560 speaker lighting ---
+# The LEDs take the theme accent (lib/g560-theme.sh). The colour is stored even
+# when the speaker is unplugged: on Linux the g560-lighting user unit re-applies
+# it at login and on hotplug. Under WSL the speaker belongs to Windows, which is
+# driven through PowerShell (windows_theme_g560) and has no such re-apply. Other
+# systems without Linux HID support (macOS) skip it; a machine without the
+# speaker (exit 3) stays quiet.
+g560_section() {
+  if [[ -n "$windows_home" || -d /sys/class/hidraw ]]; then
+    if ! g560_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(g560_colour_file)"; then
+      skipped+=("G560 lighting ($g560_theme_error)")
+    elif [[ -n "$windows_home" ]] || command -v g560-lighting &>/dev/null; then
+      g560_status=0
+      if [[ -n "$windows_home" ]]; then
+        windows_theme_g560 "$(<"$(g560_colour_file)")" || g560_status=$?
+        g560_output=$windows_theme_error
+      else
+        g560_output=$(g560-lighting 2>&1) || g560_status=$?
+      fi
+      case "$g560_status" in
+        0)
+          echo "  ✓ G560 lighting → #$(<"$(g560_colour_file)")"
+          reload+=("G560 lighting: applied automatically")
+          ((changed++))
+          ;;
+        3) ;;
+        *) skipped+=("G560 lighting (${g560_output##*$'\n'})") ;;
+      esac
+    fi
+  fi
+}
+
+# --- Windows (WSL only) ---
+# Windows apps read their own profile, not the WSL home: the desktop wallpaper
+# must sit on the Windows filesystem, and Chrome takes its colour from a policy
+# (lib/windows-theme.sh).
+windows_colour_mode_section() {
+  if windows_theme_set_colour_mode "$theme_mode"; then
+    echo "  ✓ Windows colour mode → $theme_mode (apps and taskbar)"
     ((changed++))
   else
-    skipped+=("Lite XL (no colors.* line in init.lua)")
+    skipped+=("Windows colour mode ($windows_theme_error)")
   fi
-else
-  skipped+=("Lite XL (no config at $config)")
+}
+
+windows_wallpaper_section() {
+  if [[ -n "$wallpaper_path" ]]; then
+    win_wallpaper_dir="$windows_home/AppData/Local/set-theme/wallpaper"
+    if windows_theme_stage_wallpaper "$wallpaper_path" "$win_wallpaper_dir" \
+      && windows_theme_set_wallpaper "$windows_theme_staged"; then
+      windows_theme_prune_wallpapers "$win_wallpaper_dir" "$windows_theme_staged"
+      echo "  ✓ Windows wallpaper → $(basename "$windows_theme_staged")"
+      ((changed++))
+    else
+      skipped+=("Windows wallpaper ($windows_theme_error)")
+    fi
+  fi
+}
+
+windows_tauri_explorer_section() {
+  if [[ -d "$windows_home/AppData/Roaming/tauri-explorer" ]]; then
+    if windows_theme_tauri_explorer "$HOME/.config/tauri-explorer/themes" \
+        "$windows_home/AppData/Roaming/tauri-explorer" "$slug"; then
+      echo "  ✓ Tauri Explorer (Windows) → $slug (reloads live)"
+      ((changed++))
+    else
+      skipped+=("Tauri Explorer (Windows) ($windows_theme_error)")
+    fi
+  fi
+}
+
+windows_theme_lists_section() {
+  # Every complete desktop theme as "slug<TAB>title<TAB>light|dark", for the
+  # Windows apps below that offer the whole list. Built only when one is
+  # installed: list_desktop_themes checks every theme's assets.
+  win_rex_dir="$windows_home/AppData/Local/Superlogical/Rex"
+  windows_theme_rows=""
+  if [[ -d "$windows_home/AppData/Local/Raycast" || -d "$win_rex_dir" ]]; then
+    while IFS= read -r row_slug; do
+      row_mode=dark
+      desktop_theme_is_light "$row_slug" && row_mode=light
+      windows_theme_rows+="$row_slug"$'\t'"$(title_case "$row_slug")"$'\t'"$row_mode"$'\n'
+    done < <(list_desktop_themes all slug)
+  fi
+
+  # Raycast "Set Theme" extension (scripts/raycast-set-theme) reads this
+  # catalogue; it is harmless when the extension is not installed.
+  if [[ -d "$windows_home/AppData/Local/Raycast" ]]; then
+    if windows_theme_raycast_catalog "$windows_home/AppData/Local/set-theme/raycast-themes.json" \
+        "$set_theme_script_dir/set-theme.sh" "$slug" <<<"$windows_theme_rows"; then
+      echo "  ✓ Raycast theme list → $windows_home/AppData/Local/set-theme/raycast-themes.json"
+    else
+      skipped+=("Raycast theme list ($windows_theme_error)")
+    fi
+  fi
+
+  # Rex (Superlogical's Windows terminal app): a palette per desktop theme,
+  # generated from its Ghostty file, then the current one selected in
+  # config.ini; Rex reloads both live (see lib/rex_windows_theme.py). The
+  # current theme is always included, even when it is not a complete desktop
+  # theme.
+  if [[ -d "$win_rex_dir" ]]; then
+    if rex_windows_set_theme "$win_rex_dir" "$HOME/.config/ghostty/themes" \
+        "$HOME/.config/tauri-explorer/themes" "$slug" \
+        <<<"$windows_theme_rows$slug"$'\t'"$title"$'\t'"$theme_mode"; then
+      echo "  ✓ Rex (Windows) → $title ($rex_windows_theme_summary; reloads live)"
+      ((changed++))
+    else
+      skipped+=("Rex (Windows) ($rex_windows_theme_error)")
+    fi
+  fi
+}
+
+windows_darkreader_section() {
+  # Dark Reader in Windows Chrome: needs the bridge the Dark Reader section
+  # above prepared (dr_bridge_prepared) and its state file.
+  win_chrome_data="$windows_home/AppData/Local/Google/Chrome/User Data"
+  if [[ -d "$win_chrome_data" ]] && (( ${dr_bridge_prepared:-0} )); then
+    if windows_theme_darkreader "$HOME/.local/share/darkreader-theme-bridge" \
+        "$windows_home/AppData/Local/set-theme/darkreader" "$win_chrome_data"; then
+      if (( windows_theme_darkreader_loaded )); then
+        echo "  ✓ Dark Reader (Windows Chrome) → $slug (live, through the native bridge)"
+      else
+        echo "  ✓ Dark Reader (Windows Chrome) bridge registered. LOAD THE PATCHED EXTENSION ONCE:"
+        echo "      1. Export settings from the existing Dark Reader, if needed"
+        echo "      2. chrome://extensions: remove the existing Dark Reader"
+        echo "      3. Enable Developer mode, click 'Load unpacked' and select:"
+        echo "         $windows_theme_darkreader_extension"
+        echo "      4. Import the settings you exported"
+        reload+=("Dark Reader (Windows Chrome): complete the one-time Load unpacked setup")
+      fi
+      ((changed++))
+    else
+      skipped+=("Dark Reader (Windows Chrome) ($windows_theme_error)")
+    fi
+  fi
+}
+
+windows_chrome_section() {
+  if [[ -d "$windows_home/AppData/Local/Google/Chrome" ]]; then
+    if win_chrome_colour=$(windows_theme_chrome_frame_hex "$chrome_theme_dir/manifest.json"); then
+      windows_theme_chrome_policy "$win_chrome_colour"
+      case $? in
+        0)
+          echo "  ✓ Chrome (Windows) → $win_chrome_colour (BrowserThemeColor policy)"
+          reload+=("Chrome (Windows): restart Chrome (chrome://restart)")
+          ((changed++))
+          ;;
+        2)
+          echo "    Chrome (Windows) needs a ONE-TIME setup before it follows theme switches."
+          echo "    Run this in an administrator PowerShell, then re-run set-theme $slug:"
+          echo "      $WINDOWS_THEME_CHROME_POLICY_SETUP"
+          skipped+=("Chrome (Windows) ($windows_theme_error)")
+          ;;
+        *) skipped+=("Chrome (Windows) ($windows_theme_error)") ;;
+      esac
+    else
+      skipped+=("Chrome (Windows) (no frame colour in $chrome_theme_dir/manifest.json)")
+    fi
+  fi
+}
+
+theme_section_start g560_section
+if [[ -n "$windows_home" ]]; then
+  theme_section_start windows_colour_mode_section
+  theme_section_start windows_wallpaper_section
+  theme_section_start windows_tauri_explorer_section
+  theme_section_start windows_theme_lists_section
 fi
 
 # --- Micro ---
@@ -522,81 +602,6 @@ else
   skipped+=("YouTube Music (not installed)")
 fi
 
-# --- Scrivo (TyporaClone) ---
-scrivo_config="${XDG_CONFIG_HOME:-$HOME/.config}/dev.scrivo.editor"
-if [[ -d "$HOME/Repos/TyporaClone" || -d "$scrivo_config" ]] \
-  || command -v scrivo &>/dev/null; then
-  if scrivo_apply_theme "$HOME/.config/tauri-explorer/themes" "$scrivo_config" "$slug" "$theme_mode"; then
-    echo "  ✓ Scrivo (TyporaClone) → $title"
-    reload+=("Scrivo (TyporaClone): relaunch")
-    ((changed++))
-  else
-    skipped+=("Scrivo (TyporaClone) (${scrivo_theme_error:-cannot write theme catalog})")
-  fi
-else
-  skipped+=("Scrivo (TyporaClone) (not installed)")
-fi
-
-# --- Typora ---
-# Typora cannot reload a theme or be told to switch one, and it rewrites its
-# own profile on exit (see lib/typora-theme.sh). So the current theme is
-# written twice: as "<slug>.css" for the Themes menu, and as the fixed
-# "desktop.css" that the profile is pointed at. Once "Desktop" is selected,
-# every later switch is a stylesheet rewrite that takes effect on relaunch.
-typora_palette="$HOME/.config/tauri-explorer/themes/$slug.css"
-typora_ansi=$(typora_ghostty_theme_for "$slug") || typora_ansi=""
-typora_obsidian=$(typora_obsidian_theme_for "$slug") || typora_obsidian=""
-typora_roots=()
-while IFS= read -r typora_root; do
-  typora_roots+=("$typora_root")
-done < <(typora_config_roots)
-[[ -n "$windows_home" && -d "$windows_home/AppData/Roaming/Typora" ]] \
-  && typora_roots+=("$windows_home/AppData/Roaming/Typora")
-if (( ${#typora_roots[@]} == 0 )); then
-  skipped+=("Typora (not installed, or never launched)")
-else
-  typora_ok=1
-  typora_note=""
-  for typora_root in "${typora_roots[@]}"; do
-    typora_themes="$typora_root/themes"
-    if ! typora_generate_theme "$typora_palette" "$typora_ansi" "$typora_obsidian" "$slug" \
-        "$typora_themes/$slug.css" \
-      || ! typora_publish_desktop "$typora_themes" "$slug"; then
-      typora_ok=0
-      skipped+=("Typora (${typora_theme_error:-cannot write $typora_themes})")
-      continue
-    fi
-
-    typora_profile="$typora_root/profile.data"
-    if [[ ! -f "$typora_profile" ]]; then
-      # macOS keeps preferences in its defaults database, not profile.data.
-      typora_note="choose Themes → Desktop once"
-      continue
-    fi
-    typora_select_theme "$typora_profile" "$TYPORA_DESKTOP_THEME" \
-      "$(css_var "$typora_palette" background-solid)"
-    case $? in
-      0) ;;
-      2)
-        if [[ "$(typora_selected_theme "$typora_profile")" == "$TYPORA_DESKTOP_THEME.css" ]]; then
-          typora_note="restart to see it"
-        else
-          typora_note="choose Themes → Desktop once, then it follows set-theme"
-        fi
-        ;;
-      *)
-        typora_ok=0
-        skipped+=("Typora ($typora_theme_error; stylesheet written, choose Themes → Desktop)")
-        ;;
-    esac
-  done
-  if (( typora_ok )); then
-    echo "  ✓ Typora → $slug (Desktop theme)"
-    reload+=("Typora: ${typora_note:-applies at next launch}")
-    ((changed++))
-  fi
-fi
-
 # --- Chrome (deferred until the final application phase) ---
 # Chrome keeps exactly one theme installed at a time and offers no way to
 # reload an unpacked theme from disk, so "switching" the theme really means
@@ -621,6 +626,7 @@ fi
 chrome_theme_dir="$HOME/chrome-themes-$slug"
 # Also check alternate location
 [[ ! -d "$chrome_theme_dir" ]] && chrome_theme_dir="$HOME/.local/share/chrome-themes/$slug"
+[[ -z "$windows_home" ]] || theme_section_start windows_chrome_section
 
 apply_chrome_theme() {
 # First Chromium-family binary on PATH. It is both the packer (--pack-extension
@@ -874,14 +880,6 @@ if desktop_color_scheme_apply "$theme_mode"; then
 else
   skipped+=("Desktop colour scheme ($desktop_color_scheme_error)")
 fi
-if [[ -n "$windows_home" ]]; then
-  if windows_theme_set_colour_mode "$theme_mode"; then
-    echo "  ✓ Windows colour mode → $theme_mode (apps and taskbar)"
-    ((changed++))
-  else
-    skipped+=("Windows colour mode ($windows_theme_error)")
-  fi
-fi
 
 # --- Dark Reader (browser extension) ---
 # Dark Reader has no external settings API, and directly editing its live
@@ -1036,6 +1034,9 @@ elif [[ -f "$dr_css" ]]; then
 else
   skipped+=("Dark Reader (no tauri theme CSS at $dr_css to derive colours)")
 fi
+
+# Uses the bridge and state file prepared just above.
+[[ -z "$windows_home" ]] || theme_section_start windows_darkreader_section
 
 # --- Hyprpaper + Hyprlock + greeter wallpaper ---
 if [[ -n "$wallpaper_path" ]]; then
@@ -1209,36 +1210,6 @@ if command -v mako &>/dev/null || command -v makoctl &>/dev/null; then
   fi
 else
   skipped+=("Mako (not installed)")
-fi
-
-# --- Logitech G560 speaker lighting ---
-# The LEDs take the theme accent (lib/g560-theme.sh). The colour is stored even
-# when the speaker is unplugged: on Linux the g560-lighting user unit re-applies
-# it at login and on hotplug. Under WSL the speaker belongs to Windows, which is
-# driven through PowerShell (windows_theme_g560) and has no such re-apply. Other
-# systems without Linux HID support (macOS) skip it; a machine without the
-# speaker (exit 3) stays quiet.
-if [[ -n "$windows_home" || -d /sys/class/hidraw ]]; then
-  if ! g560_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(g560_colour_file)"; then
-    skipped+=("G560 lighting ($g560_theme_error)")
-  elif [[ -n "$windows_home" ]] || command -v g560-lighting &>/dev/null; then
-    g560_status=0
-    if [[ -n "$windows_home" ]]; then
-      windows_theme_g560 "$(<"$(g560_colour_file)")" || g560_status=$?
-      g560_output=$windows_theme_error
-    else
-      g560_output=$(g560-lighting 2>&1) || g560_status=$?
-    fi
-    case "$g560_status" in
-      0)
-        echo "  ✓ G560 lighting → #$(<"$(g560_colour_file)")"
-        reload+=("G560 lighting: applied automatically")
-        ((changed++))
-        ;;
-      3) ;;
-      *) skipped+=("G560 lighting (${g560_output##*$'\n'})") ;;
-    esac
-  fi
 fi
 
 # --- Greeter appearance (regreet) ---
@@ -1434,11 +1405,13 @@ else
   skipped+=("Vicinae (not installed or theme update failed)")
 fi
 
+# The fourth value fills the state file's "wezterm" key. set-theme no longer
+# themes WezTerm, but its chezmoi template still reads that key.
 if desktop_theme_write_state \
   "$slug" \
   "$title" \
   "$theme_mode" \
-  "$wez_state" \
+  "$title" \
   "$vicinae_light" \
   "$vicinae_dark" \
   "$last_light" \
@@ -1605,147 +1578,8 @@ else
   skipped+=("Antigravity CLI ($agy_theme_error)")
 fi
 
-# --- Powerlevel10k (zsh prompt) ---
-theme_dir="$HOME/.config/p10k-themes"
-theme_file="$theme_dir/$slug.zsh"
-if [[ -f "$theme_file" ]]; then
-  ln -sf "$theme_file" "$theme_dir/current.zsh"
-  echo "  ✓ Powerlevel10k → $slug (restart shell or: source ~/.zshrc)"
-  reload+=("Powerlevel10k: applied (if called via set-theme shell function)")
-  ((changed++))
-elif [[ -d "$theme_dir" ]]; then
-  skipped+=("Powerlevel10k (no theme file at $theme_file)")
-else
-  skipped+=("Powerlevel10k (no theme dir at $theme_dir)")
-fi
-
-# --- Windows (WSL only) ---
-# Windows apps read their own profile, not the WSL home: WezTerm reads
-# %USERPROFILE%\.config\wezterm, the desktop wallpaper must sit on the Windows
-# filesystem, and Chrome takes its colour from a policy (lib/windows-theme.sh).
-if [[ -n "$windows_home" ]]; then
-  # The WezTerm section above edited the WSL copy; the chezmoi run_after hook
-  # that mirrors it to Windows only runs on apply, so run it now.
-  wez_sync="$set_theme_script_dir/../run_after_sync-windows-wezterm.sh"
-  if (( wez_done )) && [[ -f "$wez_sync" ]]; then
-    if [[ -e "$windows_home/.wezterm.lua" ]]; then
-      # WezTerm prefers %USERPROFILE%\.wezterm.lua, so a stray one shadows the
-      # synced config (and its stale sibling modules) and themes never land.
-      skipped+=("WezTerm (Windows) ($windows_home/.wezterm.lua shadows the synced config; move it aside)")
-    elif sh "$wez_sync" >/dev/null 2>&1; then
-      echo "  ✓ WezTerm (Windows) → $wez_state (synced to $windows_home/.config/wezterm)"
-    else
-      skipped+=("WezTerm (Windows) (sync to $windows_home/.config/wezterm failed)")
-    fi
-  fi
-
-  if [[ -n "$wallpaper_path" ]]; then
-    win_wallpaper_dir="$windows_home/AppData/Local/set-theme/wallpaper"
-    if windows_theme_stage_wallpaper "$wallpaper_path" "$win_wallpaper_dir" \
-      && windows_theme_set_wallpaper "$windows_theme_staged"; then
-      windows_theme_prune_wallpapers "$win_wallpaper_dir" "$windows_theme_staged"
-      echo "  ✓ Windows wallpaper → $(basename "$windows_theme_staged")"
-      ((changed++))
-    else
-      skipped+=("Windows wallpaper ($windows_theme_error)")
-    fi
-  fi
-
-  if [[ -d "$windows_home/AppData/Roaming/tauri-explorer" ]]; then
-    if windows_theme_tauri_explorer "$HOME/.config/tauri-explorer/themes" \
-        "$windows_home/AppData/Roaming/tauri-explorer" "$slug"; then
-      echo "  ✓ Tauri Explorer (Windows) → $slug (reloads live)"
-      ((changed++))
-    else
-      skipped+=("Tauri Explorer (Windows) ($windows_theme_error)")
-    fi
-  fi
-
-  # Every complete desktop theme as "slug<TAB>title<TAB>light|dark", for the
-  # Windows apps below that offer the whole list. Built only when one is
-  # installed: list_desktop_themes checks every theme's assets.
-  win_rex_dir="$windows_home/AppData/Local/Superlogical/Rex"
-  windows_theme_rows=""
-  if [[ -d "$windows_home/AppData/Local/Raycast" || -d "$win_rex_dir" ]]; then
-    while IFS= read -r row_slug; do
-      row_mode=dark
-      desktop_theme_is_light "$row_slug" && row_mode=light
-      windows_theme_rows+="$row_slug"$'\t'"$(title_case "$row_slug")"$'\t'"$row_mode"$'\n'
-    done < <(list_desktop_themes all slug)
-  fi
-
-  # Raycast "Set Theme" extension (scripts/raycast-set-theme) reads this
-  # catalogue; it is harmless when the extension is not installed.
-  if [[ -d "$windows_home/AppData/Local/Raycast" ]]; then
-    if windows_theme_raycast_catalog "$windows_home/AppData/Local/set-theme/raycast-themes.json" \
-        "$set_theme_script_dir/set-theme.sh" "$slug" <<<"$windows_theme_rows"; then
-      echo "  ✓ Raycast theme list → $windows_home/AppData/Local/set-theme/raycast-themes.json"
-    else
-      skipped+=("Raycast theme list ($windows_theme_error)")
-    fi
-  fi
-
-  # Rex (Superlogical's Windows terminal app): a palette per desktop theme,
-  # generated from its Ghostty file, then the current one selected in
-  # config.ini; Rex reloads both live (see lib/rex_windows_theme.py). The
-  # current theme is always included, even when it is not a complete desktop
-  # theme.
-  if [[ -d "$win_rex_dir" ]]; then
-    if rex_windows_set_theme "$win_rex_dir" "$HOME/.config/ghostty/themes" \
-        "$HOME/.config/tauri-explorer/themes" "$slug" \
-        <<<"$windows_theme_rows$slug"$'\t'"$title"$'\t'"$theme_mode"; then
-      echo "  ✓ Rex (Windows) → $title ($rex_windows_theme_summary; reloads live)"
-      ((changed++))
-    else
-      skipped+=("Rex (Windows) ($rex_windows_theme_error)")
-    fi
-  fi
-
-  # Dark Reader in Windows Chrome: needs the bridge the Dark Reader section
-  # above prepared (dr_bridge_prepared) and its state file.
-  win_chrome_data="$windows_home/AppData/Local/Google/Chrome/User Data"
-  if [[ -d "$win_chrome_data" ]] && (( ${dr_bridge_prepared:-0} )); then
-    if windows_theme_darkreader "$HOME/.local/share/darkreader-theme-bridge" \
-        "$windows_home/AppData/Local/set-theme/darkreader" "$win_chrome_data"; then
-      if (( windows_theme_darkreader_loaded )); then
-        echo "  ✓ Dark Reader (Windows Chrome) → $slug (live, through the native bridge)"
-      else
-        echo "  ✓ Dark Reader (Windows Chrome) bridge registered. LOAD THE PATCHED EXTENSION ONCE:"
-        echo "      1. Export settings from the existing Dark Reader, if needed"
-        echo "      2. chrome://extensions: remove the existing Dark Reader"
-        echo "      3. Enable Developer mode, click 'Load unpacked' and select:"
-        echo "         $windows_theme_darkreader_extension"
-        echo "      4. Import the settings you exported"
-        reload+=("Dark Reader (Windows Chrome): complete the one-time Load unpacked setup")
-      fi
-      ((changed++))
-    else
-      skipped+=("Dark Reader (Windows Chrome) ($windows_theme_error)")
-    fi
-  fi
-
-  if [[ -d "$windows_home/AppData/Local/Google/Chrome" ]]; then
-    if win_chrome_colour=$(windows_theme_chrome_frame_hex "$chrome_theme_dir/manifest.json"); then
-      windows_theme_chrome_policy "$win_chrome_colour"
-      case $? in
-        0)
-          echo "  ✓ Chrome (Windows) → $win_chrome_colour (BrowserThemeColor policy)"
-          reload+=("Chrome (Windows): restart Chrome (chrome://restart)")
-          ((changed++))
-          ;;
-        2)
-          echo "    Chrome (Windows) needs a ONE-TIME setup before it follows theme switches."
-          echo "    Run this in an administrator PowerShell, then re-run set-theme $slug:"
-          echo "      $WINDOWS_THEME_CHROME_POLICY_SETUP"
-          skipped+=("Chrome (Windows) ($windows_theme_error)")
-          ;;
-        *) skipped+=("Chrome (Windows) ($windows_theme_error)") ;;
-      esac
-    else
-      skipped+=("Chrome (Windows) (no frame colour in $chrome_theme_dir/manifest.json)")
-    fi
-  fi
-fi
+# Collect the sections started in the background.
+theme_sections_finish
 
 # Chrome is intentionally last: its controlled restart can wait for the browser
 # to exit and restore its windows, so every other application and the persisted

@@ -118,27 +118,9 @@ desktop_theme_missing_assets() {
   path="$HOME/.config/tauri-explorer/themes/$slug.css"
   [[ -f "$path" ]] || printf 'Tauri Explorer/shared palette: %s\n' "$path"
 
-  if [[ -f "$HOME/.config/lite-xl/init.lua" ]]; then
-    path="$HOME/.config/lite-xl/colors/$slug.lua"
-    [[ -f "$path" ]] || printf 'Lite XL: %s\n' "$path"
-  fi
-
   if [[ -f "$HOME/.config/micro/settings.json" ]]; then
     path="$HOME/.config/micro/colorschemes/$slug.micro"
     [[ -f "$path" ]] || printf 'Micro: %s\n' "$path"
-  fi
-
-  if [[ -d "$HOME/.config/p10k-themes" ]]; then
-    path="$HOME/.config/p10k-themes/$slug.zsh"
-    [[ -f "$path" ]] || printf 'Powerlevel10k: %s\n' "$path"
-  fi
-
-  if [[ -f "$HOME/.config/wezterm/wezterm.lua" \
-      || -f "$HOME/.config/wezterm/wezterm_appearance.lua" ]]; then
-    path="$HOME/.config/wezterm/wezterm_appearance.lua"
-    if [[ ! -f "$path" ]] || ! grep -Fq "['$title']" "$path"; then
-      printf "WezTerm: %s (missing scheme '%s')\n" "$path" "$title"
-    fi
   fi
 
   if [[ -f "$HOME/.config/zed/settings.json" ]]; then

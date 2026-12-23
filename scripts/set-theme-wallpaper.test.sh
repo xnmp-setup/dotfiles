@@ -105,12 +105,8 @@ for omarchy_slug in "${omarchy_themes[@]}"; do
     || fail "Omarchy theme has no Ghostty tab style: $omarchy_slug"
   [[ -f "$repo_root/dot_config/tauri-explorer/themes/$omarchy_slug.css" ]] \
     || fail "Omarchy theme has no Tauri Explorer palette: $omarchy_slug"
-  [[ -f "$repo_root/dot_config/lite-xl/colors/$omarchy_slug.lua" ]] \
-    || fail "Omarchy theme has no Lite XL palette: $omarchy_slug"
   [[ -f "$repo_root/dot_config/micro/colorschemes/$omarchy_slug.micro" ]] \
     || fail "Omarchy theme has no Micro palette: $omarchy_slug"
-  [[ -f "$repo_root/dot_config/p10k-themes/$omarchy_slug.zsh" ]] \
-    || fail "Omarchy theme has no Powerlevel10k palette: $omarchy_slug"
   [[ -f "$repo_root/dot_local/share/vicinae/themes/$omarchy_slug.toml" ]] \
     || fail "Omarchy theme has no Vicinae palette: $omarchy_slug"
   vscode_theme="$repo_root/dot_vscode/extensions/local.omarchy-desktop-themes-0.0.1/themes/$omarchy_slug-color-theme.json"
@@ -180,7 +176,6 @@ jq -e '
   || fail "Omarchy Zed theme family is incomplete or has an invalid mode"
 
 mkdir -p "$test_root/.config/hypr" \
-  "$test_root/Repos/TyporaClone" \
   "$test_root/.config/ghostty/themes" \
   "$test_root/.config/tauri-explorer/themes" \
   "$test_root/.config/Code/User" \
@@ -418,15 +413,14 @@ grep -Fq 'Obsidian:' <<<"$missing_assets" \
 mv "$test_root/obsidian-manifest.missing" \
   "$test_root/Vaults/Technical Vault/.obsidian/themes/Ethereal/manifest.json"
 
-# A managed WezTerm installation consists of the main config plus its appearance
-# module. The module itself being absent must not disable validation.
-mkdir -p "$test_root/.config/wezterm"
+# Deprecated apps are not themed, so their configs must not hide a theme.
+mkdir -p "$test_root/.config/wezterm" "$test_root/.config/lite-xl" "$test_root/.config/p10k-themes"
 printf 'return {}\n' >"$test_root/.config/wezterm/wezterm.lua"
+printf 'return {}\n' >"$test_root/.config/lite-xl/init.lua"
 missing_assets=$(HOME="$test_root" desktop_theme_missing_assets \
   ethereal Ethereal "$ethereal_wallpaper")
-grep -Fq 'WezTerm:' <<<"$missing_assets" \
-  || fail "preflight accepted a missing WezTerm appearance module"
-mv "$test_root/.config/wezterm" "$test_root/wezterm-module.missing"
+grep -Eq 'WezTerm|Lite XL|Powerlevel10k' <<<"$missing_assets" \
+  && fail "preflight still requires a deprecated app: $missing_assets"
 
 # Browser detection must cover every binary supported by set-theme.sh, not just
 # Google Chrome. Isolate PATH to a Vivaldi-only probe and remove its theme dir.
@@ -527,11 +521,6 @@ theme_state="$test_root/.local/state/desktop-theme/current.json"
 assert_contains "$theme_state" '"slug": "cosmic-dusk"'
 assert_contains "$theme_state" '"title": "Cosmic Dusk"'
 assert_contains "$theme_state" '"mode": "dark"'
-assert_contains "$test_root/default.out" '✓ Scrivo (TyporaClone) → Cosmic Dusk'
-jq -e '.theme == "builtin:desktop:cosmic-dusk" and .mode == "dark" and
-  (.themes[] | select(.id == "builtin:desktop:cosmic-dusk") | .css | contains("--background-primary:"))' \
-  "$test_root/.config/dev.scrivo.editor/desktop-theme.json" >/dev/null \
-  || fail "set-theme did not install and select Scrivo's desktop palette"
 assert_contains "$test_root/.config/ghostty/config" 'theme = Cosmic Dusk'
 assert_contains "$test_root/systemctl.log" \
   'reload --user app-com.mitchellh.ghostty.service'
