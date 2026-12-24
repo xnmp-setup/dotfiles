@@ -108,7 +108,6 @@ alias cc-vagrant='~/Repos/claude-docker-base/run_cc-vagrant.sh'
 
 # Claude Code provider launchers are managed executables in ~/.local/bin.
 alias ccr-glm="cc-glm --resume"
-alias ccr-ds="cc-ds --resume"
 
 # --- Claude Code against local Ollama Qwen ----------------------------------
 # Isolated config root: separate session history; `claude` stays on Anthropic.

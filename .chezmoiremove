@@ -58,3 +58,17 @@ windows-terminal/settings.json
 
 # Replaced by the imagegen skill, but still loaded wherever it was deployed.
 .claude/skills/nano-banana
+
+# cc-ds (Claude Code on DeepSeek) was dropped. Only the files this
+# repo deployed are listed: ~/.cc-ds also holds session history and the API key.
+.local/bin/cc-ds
+.cc-ds/settings.json
+.cc-ds/CLAUDE.md
+.cc-ds/RTK.md
+.cc-ds/agents
+.cc-ds/hooks
+.cc-ds/plugins
+.cc-ds/rules
+.cc-ds/scripts
+.cc-ds/skills
+.cc-ds/statusline.sh
