@@ -257,15 +257,9 @@ function M.new(hl, options)
         return true
     end
 
-    -- Super+F1 reads the workspace as it is on screen rather than trusting
-    -- remembered ownership, which a restart, a session restore or a window
-    -- that arrived already floating can leave out of step with what is shown.
-    -- Anything tiled: float the lot. Everything floating: tile the lot, dialogs
-    -- included. Pinned windows belong to every workspace and are left alone.
-    local toggle = persisting(function()
-        local id = workspace_id(visible_workspace())
-        if not id then return false end
-
+    -- What is on the workspace right now: how many windows are tiled, and which
+    -- float. Pinned windows belong to every workspace, so they count as neither.
+    local function survey(id)
         local tiled, floating = 0, {}
         for _, window in ipairs(hl.get_windows() or {}) do
             if on_workspace(window, id) and window.mapped and not window.pinned then
@@ -276,7 +270,19 @@ function M.new(hl, options)
                 end
             end
         end
+        return tiled, floating
+    end
 
+    -- Super+F1 reads the workspace as it is on screen rather than trusting
+    -- remembered ownership, which a restart, a session restore or a window
+    -- that arrived already floating can leave out of step with what is shown.
+    -- Anything tiled: float the lot. Everything floating: tile the lot, dialogs
+    -- included. Pinned windows belong to every workspace and are left alone.
+    local toggle = persisting(function()
+        local id = workspace_id(visible_workspace())
+        if not id then return false end
+
+        local tiled, floating = survey(id)
         if tiled > 0 then return enable(id, modes[id]) end
         if #floating == 0 then
             -- Nothing to look at: arm or disarm the workspace for new windows.
@@ -413,6 +419,15 @@ function M.new(hl, options)
         begin_selection = begin_selection,
         owns = owns,
         adopt = adopt,
+        -- Whether tiling settings have nothing to act on here: every window
+        -- floats, or the workspace is empty but armed. Read from the screen,
+        -- like toggle, so exposé's temporary tiling counts as tiled.
+        nothing_tiled = function()
+            local id = workspace_id(visible_workspace())
+            if not id then return false end
+            local tiled, floating = survey(id)
+            return tiled == 0 and (#floating > 0 or modes[id] ~= nil)
+        end,
         is_active = function(workspace)
             local id = type(workspace) == "number" and workspace
                 or workspace_id(workspace or visible_workspace())

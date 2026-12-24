@@ -1312,19 +1312,23 @@ do
         not explorer.floating and not browser.floating)
     check("a pinned window is left floating", pinned.floating)
     check("the workspace is not untiled afterwards", not untiled.is_active(ws))
+    check("tiled windows give tiling settings something to act on", not untiled.nothing_tiled())
     equal("nary restores its tree after tiling",
         control.dispatches[#control.dispatches].args, "restore")
 
     untiled.toggle()
     check("pressing again floats them back", explorer.floating and browser.floating)
     check("and marks the workspace untiled", untiled.is_active(ws))
+    check("an all-floating workspace has nothing tiled", untiled.nothing_tiled())
 
     local empty_ws = { id = 4 }
     local armed = untiled_modes.new(fake_runtime({ windows = {}, workspace = empty_ws }))
     armed.toggle()
     check("an empty workspace can be armed for new windows", armed.is_active(empty_ws))
+    check("an armed empty workspace has nothing tiled", armed.nothing_tiled())
     armed.toggle()
     check("and disarmed again", not armed.is_active(empty_ws))
+    check("an ordinary empty workspace still takes tiling settings", not armed.nothing_tiled())
 end
 
 -- Tiling is drawn from where the floats are: untiled mode hands the layout
@@ -3599,6 +3603,29 @@ do
     g = gap_steps.new(hl, base)
     check("an unreadable gap option still widens", g.widen())
     equal("from the configured base", current().top, 10)
+
+    -- On an untiled workspace a press explains itself and changes nothing.
+    hl, current = gap_runtime({ top = 5, right = 5, bottom = 5, left = 5 })
+    local notices, alive, message = {}, true, "untiled"
+    hl.notification = { create = function(spec)
+        notices[#notices + 1] = spec.text
+        return { is_alive = function() return alive end }
+    end }
+    g = gap_steps.new(hl, base, { blocked = function() return message end })
+    check("a blocked press is refused", not g.widen())
+    equal("a blocked press leaves the gaps alone", current().top, 5)
+    equal("a blocked press says why", notices[1], "untiled")
+    g.widen(); g.narrow()
+    equal("holding the key does not stack notices", #notices, 1)
+    alive = false
+    g.widen()
+    equal("a press after the notice expires shows it again", #notices, 2)
+    message = nil
+    check("gaps step again once unblocked", g.widen())
+    equal("by one step", current().top, 10)
+    equal("without a notice", #notices, 2)
+    message, hl.notification = "untiled", nil
+    check("a missing notification API is harmless", not g.widen())
 
     equal("malformed reported gaps count as none",
         gap_steps.level_of({ top = "wide" }, 5), 0)
