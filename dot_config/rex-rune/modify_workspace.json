@@ -13,6 +13,11 @@
   - font_size, font_size_unit: 11pt terminal text. The UI only steps from the
     current value, so a fractional size cannot be rounded off there. A size
     changed in the UI is reset by the next apply.
+  - font_fallbacks: Claude Code's mode indicator (U+23F5) is in neither the
+    terminal font nor Rex Rune's own fallbacks, so it showed as a box. Adwaita
+    Mono has it. The font comes from outside this repo (NixOS and Arch:
+    adwaita-fonts), so it is only added where fontconfig finds it. Fallbacks
+    chosen in the UI are kept, ahead of it.
 */ -}}
 {{- $ws := dict -}}
 {{- if .chezmoi.stdin | trim -}}
@@ -30,4 +35,11 @@
 {{- $ws = set $ws "agent_session_naming" true -}}
 {{- $ws = set $ws "font_size" 11 -}}
 {{- $ws = set $ws "font_size_unit" "pt" -}}
+{{- $fallback := "Adwaita Mono" -}}
+{{- $fallbacks := get $ws "font_fallbacks" | default list -}}
+{{- if and (lookPath "fc-list") (not (has $fallback $fallbacks)) -}}
+{{-   if output "fc-list" $fallback "family" | trim -}}
+{{-     $ws = set $ws "font_fallbacks" (append $fallbacks $fallback) -}}
+{{-   end -}}
+{{- end -}}
 {{- toPrettyJson "  " $ws -}}
