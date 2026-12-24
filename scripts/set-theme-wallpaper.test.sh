@@ -107,7 +107,7 @@ for omarchy_slug in "${omarchy_themes[@]}"; do
     || fail "Omarchy theme has no Tauri Explorer palette: $omarchy_slug"
   [[ -f "$repo_root/dot_config/micro/colorschemes/$omarchy_slug.micro" ]] \
     || fail "Omarchy theme has no Micro palette: $omarchy_slug"
-  [[ -f "$repo_root/dot_local/share/vicinae/themes/$omarchy_slug.toml" ]] \
+  [[ -f "$repo_root/dot_local/share/private_vicinae/themes/$omarchy_slug.toml" ]] \
     || fail "Omarchy theme has no Vicinae palette: $omarchy_slug"
   vscode_theme="$repo_root/dot_vscode/extensions/local.omarchy-desktop-themes-0.0.1/themes/$omarchy_slug-color-theme.json"
   jq -e --arg title "$omarchy_title" '.name == $title' "$vscode_theme" >/dev/null \
@@ -126,13 +126,13 @@ for omarchy_slug in "${omarchy_themes[@]}"; do
 done
 
 grep -Fq 'variant = "light"' \
-  "$repo_root/dot_local/share/vicinae/themes/flexoki-light.toml" \
+  "$repo_root/dot_local/share/private_vicinae/themes/flexoki-light.toml" \
   || fail "Flexoki Light is not declared as a light desktop theme"
 grep -Fq 'variant = "light"' \
-  "$repo_root/dot_local/share/vicinae/themes/ayu-light.toml" \
+  "$repo_root/dot_local/share/private_vicinae/themes/ayu-light.toml" \
   || fail "Ayu Light is not declared as a light desktop theme"
 grep -Fq 'variant = "light"' \
-  "$repo_root/dot_local/share/vicinae/themes/mapquest.toml" \
+  "$repo_root/dot_local/share/private_vicinae/themes/mapquest.toml" \
   || fail "MapQuest is not declared as a light desktop theme"
 
 for desktop_wallpaper in \
@@ -230,7 +230,7 @@ for omarchy_slug in "${omarchy_themes[@]}"; do
     "$test_root/.config/ghostty/themes/$omarchy_slug-tabs.css"
   cp "$repo_root/dot_config/tauri-explorer/themes/$omarchy_slug.css" \
     "$test_root/.config/tauri-explorer/themes/$omarchy_slug.css"
-  cp "$repo_root/dot_local/share/vicinae/themes/$omarchy_slug.toml" \
+  cp "$repo_root/dot_local/share/private_vicinae/themes/$omarchy_slug.toml" \
     "$test_root/.local/share/vicinae/themes/$omarchy_slug.toml"
   cp -r "$repo_root/Vaults/Technical Vault/dot_obsidian/themes/$omarchy_title" \
     "$test_root/Vaults/Technical Vault/.obsidian/themes/$omarchy_title"

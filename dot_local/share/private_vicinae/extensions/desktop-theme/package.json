@@ -20,7 +20,7 @@
   ],
   "preferences": [],
   "scripts": {
-    "build": "vici build --out ../../dot_local/share/vicinae/extensions/desktop-theme",
+    "build": "vici build --out ../../dot_local/share/private_vicinae/extensions/desktop-theme",
     "test": "node --test src/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

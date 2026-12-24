@@ -60,7 +60,7 @@ runtime_version=$(vicinae version | head -1 | major_minor)
 # The bundle is typechecked against one @vicinae/api version but runs on the
 # API the installed vicinae injects; minor versions may change that surface, so
 # rebuild against the matching API. The deployed package.json is copied by `vici build`.
-bundle_manifest="$repo_dir/dot_local/share/vicinae/extensions/desktop-theme/package.json"
+bundle_manifest="$repo_dir/dot_local/share/private_vicinae/extensions/desktop-theme/package.json"
 bundle_version=$(jq -r '.dependencies["@vicinae/api"]' "$bundle_manifest" | major_minor)
 if [[ "$bundle_version" == "$runtime_version" ]]; then
   pass "desktop-theme bundle API $bundle_version matches vicinae $runtime_version"
@@ -68,7 +68,7 @@ else
   fail "desktop-theme bundle built for API $bundle_version, vicinae is $runtime_version (rebuild local_extensions/vicinae-desktop-theme)"
 fi
 
-for script in "$repo_dir"/dot_local/share/vicinae/scripts/*; do
+for script in "$repo_dir"/dot_local/share/private_vicinae/scripts/*; do
   if vicinae script check "$script" >/dev/null 2>&1; then
     pass "script command $(basename "$script") is valid"
   else

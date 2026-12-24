@@ -9,7 +9,7 @@ import { findThemeFile, themeDirectories } from "./theme-sources.ts";
 
 // `npm test` runs from the package directory, local_extensions/<name>.
 const repoRoot = join(process.cwd(), "../..");
-const repoThemes = join(repoRoot, "dot_local/share/vicinae/themes");
+const repoThemes = join(repoRoot, "dot_local/share/private_vicinae/themes");
 
 test("user data dir takes precedence over system data dirs", () => {
   const directories = themeDirectories(

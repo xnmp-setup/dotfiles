@@ -69,7 +69,7 @@ run_script() {
 : >"$test_root/dmenu-input.log"
 : >"$test_root/notify.log"
 
-run_script "$repo_root/dot_local/share/vicinae/scripts/restore-workspace"
+run_script "$repo_root/dot_local/share/private_vicinae/scripts/restore-workspace"
 grep -Fxq $'restore\t2' "$test_root/workspace.log" ||
   fail "restore did not act on the selected workspace id"
 grep -Fq -- 'Restore Workspace' "$test_root/dmenu.log" ||
@@ -79,7 +79,7 @@ grep -Fq -- 'Recent workspaces ({count})' "$test_root/dmenu.log" ||
 grep -Fq -- 'Restoring workspace' "$test_root/notify.log" ||
   fail "restore success was not visible to the user"
 
-run_script "$repo_root/dot_local/share/vicinae/scripts/forget-workspace"
+run_script "$repo_root/dot_local/share/private_vicinae/scripts/forget-workspace"
 grep -Fxq $'forget\t2' "$test_root/workspace.log" ||
   fail "forget did not act on the selected workspace id"
 grep -Fq -- 'Confirm Forget' "$test_root/dmenu.log" ||
@@ -88,7 +88,7 @@ grep -Fq -- 'Workspace forgotten' "$test_root/notify.log" ||
   fail "forget success was not visible to the user"
 
 : >"$test_root/notify.log"
-TEST_EMPTY=1 run_script "$repo_root/dot_local/share/vicinae/scripts/restore-workspace"
+TEST_EMPTY=1 run_script "$repo_root/dot_local/share/private_vicinae/scripts/restore-workspace"
 grep -Fq -- 'No recent workspaces' "$test_root/notify.log" ||
   fail "the empty state was not explained"
 
