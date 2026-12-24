@@ -37,9 +37,11 @@ fi
 # those dirs and Homebrew's join PATH further down, so they are checked here by
 # path. A machine without Starship keeps the p10k prompt unchanged. Set
 # ZSH_PROMPT_ENGINE=p10k in the environment to force the old prompt.
+# The `-` in (N-*) follows symlinks: Nix and Homebrew binaries are symlinks, which
+# `*` (executable regular files) alone never matches.
 if [[ -z ${ZSH_PROMPT_ENGINE:-} ]]; then
-  if () { (( $# )) } $^path/starship(N*) ~/.local/bin/starship(N*) \
-      ~/.cargo/bin/starship(N*) /opt/homebrew/bin/starship(N*); then
+  if () { (( $# )) } $^path/starship(N-*) ~/.local/bin/starship(N-*) \
+      ~/.cargo/bin/starship(N-*) /opt/homebrew/bin/starship(N-*); then
     typeset -g ZSH_PROMPT_ENGINE=starship
   else
     typeset -g ZSH_PROMPT_ENGINE=p10k
