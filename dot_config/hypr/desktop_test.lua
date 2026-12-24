@@ -124,6 +124,7 @@ local function fake_runtime(spec)
                 alter_zorder = command("zorder"),
                 center = command("center"),
                 float = command("float"),
+                fullscreen = command("fullscreen"),
                 move = command("move"),
                 resize = command("resize"),
             },
@@ -256,6 +257,9 @@ local function fake_runtime(spec)
             for _, member in ipairs(affected(args.window)) do
                 member.floating = args.action == "on"
             end
+        elseif value.kind == "fullscreen" and args.window then
+            local mode = args.mode == "maximized" and 1 or 2
+            args.window.fullscreen = args.action == "set" and mode or 0
         elseif value.kind == "resize" and args.window then
             for _, member in ipairs(affected(args.window)) do
                 member.size = { x = args.x, y = args.y }
@@ -1660,6 +1664,47 @@ do
 
     untiled.toggle()
     check("Cmd-F1 still turns the workspace's untiled mode off", not untiled.is_active(ws) and not editor.floating)
+end
+
+-- A fullscreen window (Super+F) steps down for the overview, and returns to
+-- fullscreen unless another window is chosen.
+do
+    local ws = { id = 1 }
+    local video = window("full-video", "mpv", ws, 0)
+    local editor = window("full-editor", "editor", ws, 1)
+    local windows = { video, editor }
+    local hl, control = fake_runtime({ active = video, windows = windows, workspace = ws })
+    local expose = exposes.new(hl)
+
+    video.fullscreen = 2
+    check("F1 opens over a fullscreen window", expose.toggle())
+    equal("the overview uncovers the workspace", video.fullscreen, 0)
+    check("F1 again closes it", expose.toggle())
+    equal("cancelling restores fullscreen", video.fullscreen, 2)
+
+    expose.toggle()
+    expose.select_target(video)
+    equal("choosing the fullscreen window restores fullscreen", video.fullscreen, 2)
+
+    expose.toggle()
+    expose.select_target(editor)
+    equal("choosing another window leaves fullscreen", video.fullscreen, 0)
+    equal("choosing another window focuses it", control.active(), editor)
+
+    video.fullscreen = 1
+    expose.toggle()
+    expose.toggle()
+    equal("a maximized window comes back maximized", video.fullscreen, 1)
+
+    expose.toggle()
+    video.mapped = false
+    expose.toggle()
+    equal("a window closed during the overview is not made fullscreen", video.fullscreen, 0)
+
+    video.mapped, video.fullscreen = true, 2
+    windows[2] = nil
+    check("F1 does nothing when the fullscreen window is alone", not expose.toggle())
+    equal("and leaves it fullscreen", video.fullscreen, 2)
 end
 
 -- With a spreader wired in, F1 on an untiled workspace spreads its floats

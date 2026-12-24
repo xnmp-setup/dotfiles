@@ -94,6 +94,31 @@ function M.new(hl, options)
         return result, name
     end
 
+    -- The window covering the workspace, if any, and whether it shares that
+    -- workspace with others the overview could show.
+    local function fullscreen_window(workspace)
+        local covering, others = nil, false
+        for _, window in ipairs(workspace and hl.get_windows() or {}) do
+            if window.mapped and not window.pinned
+                and window.workspace and window.workspace.id == workspace.id
+            then
+                local mode = tonumber(window.fullscreen) or 0
+                if mode ~= 0 and not covering then
+                    covering = { window = window, mode = mode == 1 and "maximized" or "fullscreen" }
+                else
+                    others = true
+                end
+            end
+        end
+        return covering, others
+    end
+
+    local function set_fullscreen(covering, action)
+        hl.dispatch(hl.dsp.window.fullscreen({
+            mode = covering.mode, action = action, window = covering.window,
+        }))
+    end
+
     local function visible_workspaces()
         local ids = {}
         for _, monitor in ipairs(hl.get_monitors() or {}) do
@@ -170,9 +195,20 @@ function M.new(hl, options)
         local spreading = options.spread and options.untiled and options.untiled.is_active()
         local groups = tabbed_groups()
         local has_untiled = not spreading and options.untiled and options.untiled.is_active()
-        if #groups == 0 and #hidden == 0 and not has_untiled and not spreading then
+        local fullscreen, covers_others = fullscreen_window(workspace)
+        if #groups == 0 and #hidden == 0 and not has_untiled and not spreading
+            and not (fullscreen and covers_others)
+        then
             busy = false
             return false
+        end
+
+        -- A fullscreen window covers every pane, so it steps down for the
+        -- overview; folding puts it back unless another window was chosen.
+        -- Group boxes are read again because they were the fullscreen ones.
+        if fullscreen then
+            set_fullscreen(fullscreen, "unset")
+            groups = tabbed_groups()
         end
 
         -- Bring hidden windows onto the active workspace before begin_selection
@@ -186,7 +222,7 @@ function M.new(hl, options)
         end
 
         local resume = not spreading and options.untiled and options.untiled.begin_selection()
-        if #groups == 0 and #hidden == 0 and not resume and not spreading then
+        if #groups == 0 and #hidden == 0 and not resume and not spreading and not fullscreen then
             busy = false
             return false
         end
@@ -227,7 +263,9 @@ function M.new(hl, options)
         -- After the tab grids, so freed tabs spread as windows of their own.
         local unspread = spreading and options.spread() or nil
         busy = false
-        if spreading and not unspread and #groups == 0 and #hidden == 0 then return false end
+        if spreading and not unspread and #groups == 0 and #hidden == 0 and not fullscreen then
+            return false
+        end
 
         local view = {
             groups = groups,
@@ -235,6 +273,7 @@ function M.new(hl, options)
             unspread = unspread,
             hidden = hidden,
             hidden_workspace = hidden_ws,
+            fullscreen = fullscreen,
         }
         exposed, armed = view, false
         hl.timer(function() if exposed == view then armed = true end end, {
@@ -322,6 +361,12 @@ function M.new(hl, options)
             if resumed or view.unspread then
                 hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = focus_target }))
             end
+        end
+        local covering = view.fullscreen
+        if covering and covering.window.mapped
+            and (cancelled or chosen_id == window_model.id(covering.window))
+        then
+            set_fullscreen(covering, "set")
         end
         busy = false
         return true
