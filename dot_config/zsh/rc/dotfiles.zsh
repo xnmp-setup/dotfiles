@@ -148,6 +148,10 @@ nix-rebuild() {
   {
     if (( upgrade )); then
       nix flake update || return
+    else
+      # rex-rune is unpinned in the flake (tracks upstream), so refresh it on
+      # every rebuild. Best effort: offline or rate-limited, build the old lock.
+      nix flake update rex-rune || print -u2 "nix-rebuild: rex-rune update failed; using locked rev"
     fi
     sudo nixos-rebuild switch --flake .#t14s
   } always {
