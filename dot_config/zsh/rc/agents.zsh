@@ -106,9 +106,6 @@ alias cc-dsp='docker sandbox run claude . --dangerously-skip-permissions'
 alias cc-box='~/Repos/claude-docker-base/run_cc-box.sh'
 alias cc-vagrant='~/Repos/claude-docker-base/run_cc-vagrant.sh'
 
-# Claude Code provider launchers are managed executables in ~/.local/bin.
-alias ccr-glm="cc-glm --resume"
-
 # --- Claude Code against local Ollama Qwen ----------------------------------
 # Isolated config root: separate session history; `claude` stays on Anthropic.
 cc-qwen() {
@@ -121,6 +118,3 @@ cc-qwen() {
 }
 alias ccr-qwen="cc-qwen --resume"
 # ---------------------------------------------------------------------------
-
-# Quantized Gemma 4 uses a managed launcher with enforced GPU safety checks.
-alias ccr-gemma="cc-gemma --resume"

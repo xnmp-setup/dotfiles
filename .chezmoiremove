@@ -72,3 +72,33 @@ windows-terminal/settings.json
 .cc-ds/scripts
 .cc-ds/skills
 .cc-ds/statusline.sh
+
+# cc-gemma (Claude Code on local Gemma) and cc-glm (on GLM) were dropped. As
+# with cc-ds, only deployed files are listed: ~/.cc-glm can also hold session
+# history and the API key, ~/.cc-gemma session history and Ollama state.
+.local/bin/cc-gemma
+.local/bin/cc-gemma-ollama-serve
+.local/bin/cc-gemma-profile
+.local/bin/cc-glm
+.config/cc-gemma
+.config/systemd/user/cc-gemma-ollama.service
+.cc-gemma/settings.json
+.cc-gemma/CLAUDE.md
+.cc-gemma/RTK.md
+.cc-gemma/agents
+.cc-gemma/hooks
+.cc-gemma/plugins
+.cc-gemma/rules
+.cc-gemma/scripts
+.cc-gemma/skills
+.cc-gemma/statusline.sh
+.cc-glm/settings.json
+.cc-glm/CLAUDE.md
+.cc-glm/RTK.md
+.cc-glm/agents
+.cc-glm/hooks
+.cc-glm/plugins
+.cc-glm/rules
+.cc-glm/scripts
+.cc-glm/skills
+.cc-glm/statusline.sh
