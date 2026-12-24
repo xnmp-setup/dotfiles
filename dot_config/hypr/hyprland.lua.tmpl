@@ -816,11 +816,15 @@ hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd("~/.local/bin/codex-global-voice to
 -- Unfold every tab strip on the workspace into panes; selecting a pane folds
 -- them back with that one showing.
 hl.bind("F1", expose.toggle)
--- Three-finger swipe up on a touchpad does the same; inert without a touchpad.
-hl.gesture({ fingers = 3, direction = "up", action = function() expose.toggle() end })
--- Four-finger horizontal swipe drags between workspaces, following the fingers
--- as macOS Spaces does. Swiping past the last one opens a new workspace.
-hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })
+-- Touchpad swipes as on macOS, which lets either gesture use three or four
+-- fingers; both counts work here. Inert without a touchpad.
+for _, fingers in ipairs({ 3, 4 }) do
+    -- Up is Mission Control: the same as F1.
+    hl.gesture({ fingers = fingers, direction = "up", action = function() expose.toggle() end })
+    -- Sideways drags between workspaces, following the fingers as Spaces does.
+    -- Swiping past the last one opens a new workspace.
+    hl.gesture({ fingers = fingers, direction = "horizontal", action = "workspace" })
+end
 -- Opt the visible ordinary workspace out of automatic tiling. Plain F1 tiles
 -- it temporarily for selection, then restores floating boxes with the chosen
 -- window in front.
