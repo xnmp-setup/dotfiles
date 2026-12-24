@@ -7,7 +7,10 @@
   instead of being replaced.
 
   - interface.hide_toolbar_buttons: hide the toolbar's buttons.
-  - font_size, font_size_unit: 12pt terminal text. The UI only steps from the
+  - interface.tab_icon_color, tab_icon_tiles, wrap_tab_navigation: coloured
+    tab icons as tiles, and tab navigation that wraps around.
+  - agent_session_naming: let agents name their sessions.
+  - font_size, font_size_unit: 11pt terminal text. The UI only steps from the
     current value, so a fractional size cannot be rounded off there. A size
     changed in the UI is reset by the next apply.
 */ -}}
@@ -20,7 +23,11 @@
 {{-   $interface = get $ws "interface" -}}
 {{- end -}}
 {{- $interface = set $interface "hide_toolbar_buttons" true -}}
+{{- $interface = set $interface "tab_icon_color" "always" -}}
+{{- $interface = set $interface "tab_icon_tiles" true -}}
+{{- $interface = set $interface "wrap_tab_navigation" true -}}
 {{- $ws = set $ws "interface" $interface -}}
-{{- $ws = set $ws "font_size" 12 -}}
+{{- $ws = set $ws "agent_session_naming" true -}}
+{{- $ws = set $ws "font_size" 11 -}}
 {{- $ws = set $ws "font_size_unit" "pt" -}}
 {{- toPrettyJson "  " $ws -}}
