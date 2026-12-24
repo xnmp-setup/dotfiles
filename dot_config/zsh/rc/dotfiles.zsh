@@ -153,6 +153,11 @@ nix-rebuild() {
       # every rebuild. Best effort: offline or rate-limited, build the old lock.
       nix flake update rex-rune || print -u2 "nix-rebuild: rex-rune update failed; using locked rev"
     fi
+    # tauri-explorer is a prebuilt release, not a flake input, so it has its own
+    # updater. Best effort too: on failure the recorded release is kept.
+    if [[ -x pkgs/tauri-explorer/update.sh ]]; then
+      pkgs/tauri-explorer/update.sh || print -u2 "nix-rebuild: tauri-explorer update failed; using recorded release"
+    fi
     sudo nixos-rebuild switch --flake .#t14s
   } always {
     cd "$start_dir"
