@@ -23,6 +23,7 @@ for _, module in ipairs({
     "float_memory",
     "floating_snap",
     "mission_control",
+    "mission_overlay",
     "wezterm_launcher",
     "workspace_catalog",
     "session_model",
@@ -438,6 +439,13 @@ hl.layer_rule({
     no_anim      = true,
 })
 
+-- Mission Control animates itself and must swap with the real windows unseen.
+hl.layer_rule({
+    name    = "mission-control-instant",
+    match   = { namespace = "^quickshell-mission-control$" },
+    no_anim = true,
+})
+
 -------------------
 ---- AUTOSTART ----
 -------------------
@@ -456,6 +464,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("qs -c statusbar")
     -- App dock, toggled with Ctrl+Alt+D. Remembers whether it was shown.
     hl.exec_cmd("qs -c dock -n")
+    -- Draws F1's Mission Control (mission_overlay.lua).
+    hl.exec_cmd("qs -c mission-control -n")
     hl.exec_cmd("vicinae server")
     -- A shader runs before native output cloning, so both laptop mirror outputs
     -- receive the same 3500K night tint. Desktops retain solar-time wlsunset.
@@ -577,22 +587,32 @@ untiled = require("untiled_mode").new(hl, {
 hl.on("window.class", function(window)
     if untiled.owns(window) then float_memory.renamed(window) end
 end)
--- F1 on an untiled workspace spreads its floats like macOS Mission Control
--- rather than tiling them; see mission_control.lua.
-local mission_control = require("mission_control").new(hl, {
-    work_area = function(monitor)
-        return (require("floating_snap").live_geometry(hl, monitor))
-    end,
-})
-local expose = exposes.new(hl, {
-    dissolve_lone_groups = group_actions.dissolve_lone_groups,
-    untiled = untiled,
-    spread = mission_control.spread,
+-- F1 is macOS Mission Control: Quickshell (quickshell/mission-control) spreads
+-- live pictures of the windows; see mission_overlay.lua. Where Quickshell is not
+-- running, exposé moves the real windows instead.
+local mission_control = require("mission_control")
+local function work_area(monitor)
+    return (require("floating_snap").live_geometry(hl, monitor))
+end
+local expose = require("mission_overlay").new(hl, {
+    arrange = mission_control.arrange,
+    work_area = work_area,
+    focus = window_actions.focus_exact,
     hidden_workspace = app_switchers.hidden_workspace,
+    fallback = exposes.new(hl, {
+        dissolve_lone_groups = group_actions.dissolve_lone_groups,
+        untiled = untiled,
+        spread = mission_control.new(hl, { work_area = work_area }).spread,
+        hidden_workspace = app_switchers.hidden_workspace,
+    }),
 })
+-- Quickshell calls back into this Lua state through the dispatch socket.
+_G.mission_overlay = expose
 
 local app_switcher = app_switchers.new(hl, window_actions, {
     select_target = expose.select_target,
+    overview_open = expose.is_active,
+    dismiss_overview = expose.dismiss,
     dissolve_lone_groups = group_actions.dissolve_lone_groups,
 })
 
@@ -813,21 +833,20 @@ hl.bind("CTRL + SHIFT + Next",        hl.dsp.group.next())
 hl.bind("CTRL + ALT + V", hl.dsp.exec_cmd("~/.local/bin/codex-global-voice toggle"))
 hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd("~/.local/bin/codex-global-voice toggle"))
 
--- Unfold every tab strip on the workspace into panes; selecting a pane folds
--- them back with that one showing.
-hl.bind("F1", expose.toggle)
+-- Mission Control: every window on the workspace side by side, background tabs
+-- and hidden windows included. Click or arrows+Enter choose; Escape cancels.
+hl.bind("F1", function() expose.toggle() end)
 -- Touchpad swipes as on macOS, which lets either gesture use three or four
 -- fingers; both counts work here. Inert without a touchpad.
+local overview_swipe = expose.gesture()
 for _, fingers in ipairs({ 3, 4 }) do
-    -- Up is Mission Control: the same as F1.
-    hl.gesture({ fingers = fingers, direction = "up", action = function() expose.toggle() end })
+    -- Up is Mission Control, following the fingers; down puts the windows back.
+    hl.gesture({ fingers = fingers, direction = "vertical", action = overview_swipe })
     -- Sideways drags between workspaces, following the fingers as Spaces does.
     -- Swiping past the last one opens a new workspace.
     hl.gesture({ fingers = fingers, direction = "horizontal", action = "workspace" })
 end
--- Opt the visible ordinary workspace out of automatic tiling. Plain F1 tiles
--- it temporarily for selection, then restores floating boxes with the chosen
--- window in front.
+-- Opt the visible ordinary workspace out of automatic tiling.
 hl.bind(mainMod .. " + F1", function()
     -- Never snapshot or restore nary's temporary exploded tree. Finish an
     -- in-progress exposé first, then change the workspace's tiling mode.

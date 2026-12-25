@@ -137,6 +137,30 @@ check("the grid has two rows and two columns",
     math.abs(out[1].y - out[2].y) <= 1 and out[3].y > out[1].y + out[1].h
     and math.abs(out[1].x - out[3].x) <= 1 and out[2].x > out[1].x + out[1].w)
 
+-- The recorded laptop case: four big floats all over each other. Keeping their
+-- places made a clump covering a quarter of the screen.
+local LAPTOP = box(10, 10, 1900, 1113)
+local heap = { box(992, 41, 892, 1052), box(18, 18, 934, 1097), box(256, 18, 1414, 880), box(37, 41, 894, 1052) }
+out = mission.arrange(heap, LAPTOP)
+check("overlapping laptop windows use the screen", coverage(out, LAPTOP) > 0.5)
+check("without overlap, inside the screen", none_overlap(out) and all_inside(out, LAPTOP))
+
+-- Whatever the windows, nothing may overlap or leave the screen.
+math.randomseed(7)
+local sound = true
+for _ = 1, 400 do
+    local boxes = {}
+    for i = 1, math.random(1, 14) do
+        boxes[i] = box(math.random(-300, 1700), math.random(-200, 1000), math.random(80, 1920), math.random(60, 1200))
+    end
+    for _, area in ipairs({ LAPTOP, WIDE }) do
+        local placed = mission.arrange(boxes, area)
+        sound = sound and #placed == #boxes and none_overlap(placed) and all_inside(placed, area)
+    end
+end
+check("random window sets never overlap or leave the screen", sound)
+check("nor do sixty windows", none_overlap(mission.arrange(many, AREA)))
+
 --------------------------------------------------------------------------------
 -- Adapter
 --------------------------------------------------------------------------------

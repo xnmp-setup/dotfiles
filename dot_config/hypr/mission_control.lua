@@ -23,21 +23,38 @@
 --      windows grow; otherwise they stay compact about their centre.
 -- Windows piled on one centre carry no order to keep; they are laid out as a
 -- grid first, shaped for the screen.
+--
+-- Large windows that overlap a lot defeat this: pushed apart they form a
+-- cluster shaped nothing like the screen, which then shrinks to a clump in the
+-- middle. So the windows are also packed into rows (GNOME Shell's overview
+-- strategy), which keeps only the rough top-to-bottom and left-to-right order,
+-- and the rows win when they cover clearly more of the screen.
 
 local M = {}
 
 M.SPACING = 24        -- logical px between spread windows, before scaling
 M.MAX_SCALE = 0.85    -- never larger than this, so F1 always visibly zooms out
+M.NATURAL_LIMIT = 15  -- more windows than this go straight to rows: see arrange
 M.MAX_GROWTH = 1.5    -- filling gaps grows a window at most this much past the fit
 local MAX_PASSES = 200
 local GROW_STEP = 0.02
 local SPREAD_GAIN = 1.05  -- spreading must buy this much more covered area
+local ROWS_GAIN = 1.2     -- and rows this much more, as they keep less of the layout
 
 local function overlap(a, b, spacing)
     local px = math.min(a.x + a.w, b.x + b.w) - math.max(a.x, b.x) + spacing
     local py = math.min(a.y + a.h, b.y + b.h) - math.max(a.y, b.y) + spacing
     if px > 0 and py > 0 then return px, py end
     return nil
+end
+
+local function any_overlap(rects)
+    for i = 1, #rects - 1 do
+        for j = i + 1, #rects do
+            if overlap(rects[i], rects[j], 0) then return true end
+        end
+    end
+    return false
 end
 
 local function bounds(rects)
@@ -186,6 +203,7 @@ end
 
 -- Where a growing box may sit relative to its current one: centred, against
 -- an edge, or in a corner. The current box always stays inside the grown one.
+local CENTRED = { { 0.5, 0.5 } }
 local ANCHORS = {
     { 0.5, 0.5 }, { 0, 0.5 }, { 1, 0.5 }, { 0.5, 0 }, { 0.5, 1 },
     { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 },
@@ -193,7 +211,7 @@ local ANCHORS = {
 
 --- Round-robin, each window grows a step while it stays inside the area,
 --- clear of the others and no wider than `cap` times its real width.
-local function fill_gaps(placed, originals, area, spacing, cap)
+local function fill_gaps(placed, originals, area, spacing, cap, anchors)
     local grew = true
     while grew do
         grew = false
@@ -201,7 +219,7 @@ local function fill_gaps(placed, originals, area, spacing, cap)
             local w = math.min(r.w * (1 + GROW_STEP), originals[k].w * cap)
             if w > r.w + 0.5 then
                 local h = r.h * w / r.w
-                for _, anchor in ipairs(ANCHORS) do
+                for _, anchor in ipairs(anchors or ANCHORS) do
                     local candidate = {
                         x = r.x - (w - r.w) * anchor[1], y = r.y - (h - r.h) * anchor[2], w = w, h = h,
                     }
@@ -216,6 +234,96 @@ local function fill_gaps(placed, originals, area, spacing, cap)
     end
 end
 
+--- Split `order` into rows of consecutive windows, for every row count, so the
+--- widest row is as narrow as possible. Returns rows[count] = { {i, ...}, ... }.
+local function partitions(rects, order)
+    local n = #order
+    local before = { [0] = 0 }
+    for i = 1, n do before[i] = before[i - 1] + rects[order[i]].w end
+
+    local widest, cut = { [0] = { [0] = 0 } }, {}
+    for count = 1, n do
+        widest[count], cut[count] = {}, {}
+        for last = count, n do
+            for split = count - 1, last - 1 do
+                local previous = widest[count - 1][split]
+                local candidate = previous and math.max(previous, before[last] - before[split])
+                if candidate and (not widest[count][last] or candidate < widest[count][last]) then
+                    widest[count][last], cut[count][last] = candidate, split
+                end
+            end
+        end
+    end
+
+    local out = {}
+    for count = 1, n do
+        local rows, last = {}, n
+        for row = count, 1, -1 do
+            local split = cut[row][last]
+            rows[row] = {}
+            for i = split + 1, last do table.insert(rows[row], order[i]) end
+            last = split
+        end
+        out[count] = rows
+    end
+    return out
+end
+
+--- Pack windows into rows at one common scale, choosing the row count that
+--- shows them largest. Spare room is shared out evenly between and around them.
+--- Returns the placement and its scale, or nil if `area` cannot hold the gaps.
+local function pack_rows(rects, area, spacing)
+    -- Coarse bands, so windows at about the same height go left to right.
+    local band = area.h / 8
+    local order = {}
+    for i = 1, #rects do order[i] = i end
+    local function centre_x(i) return rects[i].x + rects[i].w / 2 end
+    local function band_of(i) return math.floor((rects[i].y + rects[i].h / 2) / band) end
+    local function by_x(a, b)
+        if centre_x(a) ~= centre_x(b) then return centre_x(a) < centre_x(b) end
+        return a < b
+    end
+    table.sort(order, function(a, b)
+        if band_of(a) ~= band_of(b) then return band_of(a) < band_of(b) end
+        return by_x(a, b)
+    end)
+
+    local best, scale
+    for count, rows in ipairs(partitions(rects, order)) do
+        local tall, fits = 0, M.MAX_SCALE
+        for _, row in ipairs(rows) do
+            row.w, row.h = 0, 0
+            for _, i in ipairs(row) do
+                row.w, row.h = row.w + rects[i].w, math.max(row.h, rects[i].h)
+            end
+            tall = tall + row.h
+            fits = math.min(fits, (area.w - (#row - 1) * spacing) / row.w)
+        end
+        fits = math.min(fits, (area.h - (count - 1) * spacing) / tall)
+        if fits > 0 and (not scale or fits > scale) then
+            best, scale = { rows = rows, tall = tall }, fits
+        end
+    end
+    if not best then return nil end
+
+    local placed = {}
+    local count = #best.rows
+    local gap_y = spacing + (area.h - best.tall * scale - (count - 1) * spacing) / (count + 1)
+    local y = area.y + gap_y - spacing
+    for _, row in ipairs(best.rows) do
+        table.sort(row, by_x)
+        local gap_x = spacing + (area.w - row.w * scale - (#row - 1) * spacing) / (#row + 1)
+        local x = area.x + gap_x - spacing
+        for _, i in ipairs(row) do
+            local w, h = rects[i].w * scale, rects[i].h * scale
+            placed[i] = { x = x, y = y + (row.h * scale - h) / 2, w = w, h = h }
+            x = x + w + gap_x
+        end
+        y = y + row.h * scale + gap_y
+    end
+    return placed, scale
+end
+
 local function round(value) return math.floor(value + 0.5) end
 
 local function valid(box)
@@ -224,6 +332,30 @@ local function valid(box)
         and box.x == box.x and box.y == box.y and box.w == box.w and box.h == box.h
         and math.abs(box.x) < math.huge and math.abs(box.y) < math.huge
         and box.w > 0 and box.h > 0 and box.w < math.huge and box.h < math.huge
+end
+
+--- The arrangement that keeps the windows' own layout, or `rows` where that
+--- clumps. Moves `rects`.
+local function natural(rects, rows, area, spacing)
+    grid_piles(rects, area, spacing)
+    local placed, scale = fit(rects, area, spacing, function(px, py) return px <= py end)
+    local shaped, shaped_scale = fit(rects, area, spacing, function(px, py, b)
+        return px * b.w * area.h <= py * b.h * area.w
+    end)
+    if shaped_scale > scale * SPREAD_GAIN then placed, scale = shaped, shaped_scale end
+
+    local gap, cap = spacing * scale, math.min(M.MAX_SCALE, scale * M.MAX_GROWTH)
+    local spread = copy(placed)
+    spread_axis(spread, area.x, area.w, "x", "w", 1 / scale)
+    spread_axis(spread, area.y, area.h, "y", "h", 1 / scale)
+    fill_gaps(spread, rects, area, gap, cap)
+    fill_gaps(placed, rects, area, gap, cap)
+    if covered(spread) > covered(placed) * SPREAD_GAIN then placed = spread end
+    -- Separation gives up after MAX_PASSES; rows cannot overlap.
+    if rows and (any_overlap(placed) or covered(rows) > covered(placed) * ROWS_GAIN) then
+        placed = rows
+    end
+    return placed
 end
 
 --- Spread `boxes` ({x, y, w, h}, logical px) into `area`. Returns new boxes in
@@ -240,20 +372,17 @@ function M.arrange(boxes, area, spacing)
     local out = {}
     if #rects == 0 or not valid(area) then return out end
 
-    grid_piles(rects, area, spacing)
-    local placed, scale = fit(rects, area, spacing, function(px, py) return px <= py end)
-    local shaped, shaped_scale = fit(rects, area, spacing, function(px, py, b)
-        return px * b.w * area.h <= py * b.h * area.w
-    end)
-    if shaped_scale > scale * SPREAD_GAIN then placed, scale = shaped, shaped_scale end
+    local rows, rows_scale = pack_rows(rects, area, spacing)
+    if rows then
+        -- About their centres only, so the rows stay evenly laid out.
+        fill_gaps(rows, rects, area, spacing, math.min(M.MAX_SCALE, rows_scale * M.MAX_GROWTH), CENTRED)
+    end
 
-    local gap, cap = spacing * scale, math.min(M.MAX_SCALE, scale * M.MAX_GROWTH)
-    local spread = copy(placed)
-    spread_axis(spread, area.x, area.w, "x", "w", 1 / scale)
-    spread_axis(spread, area.y, area.h, "y", "h", 1 / scale)
-    fill_gaps(spread, rects, area, gap, cap)
-    fill_gaps(placed, rects, area, gap, cap)
-    if covered(spread) > covered(placed) * SPREAD_GAIN then placed = spread end
+    -- Separating many windows takes longer than a frame, during which the
+    -- compositor is stopped, and leaves nothing recognisable of the layout.
+    local crowded = rows ~= nil and #rects > M.NATURAL_LIMIT
+
+    local placed = crowded and rows or natural(rects, rows, area, spacing)
 
     for k, r in ipairs(placed) do
         local left, top = round(r.x), round(r.y)
