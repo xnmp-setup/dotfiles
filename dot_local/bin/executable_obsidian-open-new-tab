@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Open desktop files as tabs in one dedicated "external" Obsidian window.
+
+Every file goes to the same popout window, whichever vault it belongs to, so a
+note from another vault opens as a loose file (its wikilinks won't resolve).
+Popouts belong to a vault, so one open vault hosts the window; which one is
+remembered in XDG_STATE_HOME.
+
+Obsidian is not installed by this repo: ~/.local/opt/obsidian is used if present,
+else `obsidian` from PATH, else this exits 127 (and obsidian.desktop, which calls
+it, is hidden by its TryExec). Linux only in practice: macOS and Windows don't
+use .desktop files, so nothing calls this there.
+
+Requires Obsidian CLI enabled. The window handling uses Obsidian internals via
+`eval`; if an update breaks them, files open as tabs in the main window instead.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from urllib.parse import quote, unquote, urlsplit
+
+LOCAL_APP = Path.home() / '.local/opt/obsidian/obsidian'
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+HOST_FILE = STATE / 'obsidian-external-window/host-vault'
+START_TIMEOUT = 30  # seconds
+OPENED = 'opened-externally'
+NOT_READY = 'Command "eval" not found'  # the app is still starting up
+
+# The window is recognised by its workspace ID, which Obsidian persists.
+OPEN_JS = '''(async () => {
+  const {workspace, vault} = app, KEY = "external-window-id";
+  await new Promise(done => workspace.onLayoutReady(done));
+  const path = decodeURIComponent("%s");
+  const file = vault.resolveFilePath(path) || vault.getFileByPath("file:" + path);
+  if (!file) throw new Error("Cannot open " + path);
+  const id = app.loadLocalStorage(KEY), leaves = [];
+  workspace.iterateAllLeaves(leaf => {
+    if (id && leaf.getContainer().id === id) leaves.push(leaf);
+  });
+  let leaf = leaves.find(leaf => leaf.getViewState().state?.file === file.path);
+  if (!leaf) {
+    const tabs = leaves[0]?.parent;
+    leaf = tabs ? workspace.createLeafInParent(tabs, tabs.children.length)
+                : workspace.openPopoutLeaf();
+    if (!tabs) app.saveLocalStorage(KEY, leaf.getContainer().id);
+    await leaf.openFile(file, {active: true});
+  }
+  workspace.setActiveLeaf(leaf, {focus: true});
+  leaf.getContainer().win.focus();
+  return "%s";
+})()'''
+
+
+def find_app():
+    return str(LOCAL_APP) if LOCAL_APP.is_file() else shutil.which('obsidian')
+
+
+def find_cli(app):
+    """The bundled CLI, else the app, which forwards arguments when running.
+
+    Never `obsidian-cli` from PATH: nixpkgs has an unrelated tool of that name.
+    """
+    bundled = Path(app).resolve().with_name('obsidian-cli')
+    return str(bundled) if bundled.is_file() else app
+
+
+def is_running():
+    """True if the app is listening on its CLI socket (a stale socket refuses)."""
+    runtime = os.environ.get('XDG_RUNTIME_DIR') or Path.home()
+    with socket.socket(socket.AF_UNIX) as client:
+        try:
+            client.connect(str(Path(runtime) / '.obsidian-cli.sock'))
+        except OSError:
+            return False
+    return True
+
+
+def ensure_running(app):
+    if is_running():
+        return True
+    subprocess.Popen([app], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + START_TIMEOUT
+    while time.monotonic() < deadline:
+        if is_running():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def file_path(argument):
+    uri = urlsplit(argument)
+    if uri.scheme == 'file' and uri.netloc in ('', 'localhost'):
+        path = Path(unquote(uri.path))
+    elif uri.scheme:
+        return None
+    else:
+        path = Path(argument)
+    path = Path(os.path.abspath(path))
+    return path if path.is_file() else None
+
+
+def read_vaults():
+    try:
+        config = json.loads((CONFIG / 'obsidian/obsidian.json').read_text())
+    except (OSError, ValueError):
+        return {}
+    vaults = config.get('vaults') if isinstance(config, dict) else None
+    if not isinstance(vaults, dict):
+        return {}
+    return {key: vault for key, vault in vaults.items() if isinstance(vault, dict)}
+
+
+def choose_host(vaults, remembered):
+    """The remembered vault while it's open, else an open one, else the latest."""
+    open_ids = [key for key, vault in vaults.items() if vault.get('open')]
+    if remembered in open_ids:
+        return remembered
+    if open_ids:
+        return open_ids[0]
+    return max(vaults, key=lambda key: vaults[key].get('ts') or 0, default=None)
+
+
+def host_vault():
+    try:
+        remembered = HOST_FILE.read_text().strip()
+    except OSError:
+        remembered = None
+    host = choose_host(read_vaults(), remembered)
+    if host and host != remembered:
+        try:
+            HOST_FILE.parent.mkdir(parents=True, exist_ok=True)
+            HOST_FILE.write_text(host)
+        except OSError as error:
+            print(f'Cannot remember host vault: {error}', file=sys.stderr)
+    return host
+
+
+def evaluate(cli, script):
+    """Run a script in Obsidian, waiting out its startup; returns all output."""
+    deadline = time.monotonic() + START_TIMEOUT
+    while True:
+        result = subprocess.run([*cli, 'eval', f'code={script}'], check=False,
+                                capture_output=True, text=True)
+        output = (result.stdout + result.stderr).strip()
+        if NOT_READY not in output or time.monotonic() >= deadline:
+            return output
+        time.sleep(0.1)
+
+
+def open_file(cli, path):
+    output = evaluate(cli, OPEN_JS % (quote(str(path)), OPENED))
+    if f'=> {OPENED}' in output.splitlines():
+        return 0
+    print(f'External window failed, using a normal tab: {output}', file=sys.stderr)
+    return subprocess.run([*cli, 'open', f'path=file:{path}', 'newtab'],
+                          check=False).returncode
+
+
+def main(arguments):
+    app = find_app()
+    if not app:
+        print('Obsidian is not installed', file=sys.stderr)
+        return 127
+    paths = [file_path(argument) for argument in arguments]
+    if not paths or any(path is None for path in paths):
+        os.execv(app, [app, *arguments])
+    if not ensure_running(app):
+        print('Obsidian did not start in time', file=sys.stderr)
+        return 1
+    host = host_vault()
+    cli = [find_cli(app), *([f'vault={host}'] if host else [])]
+    return max(open_file(cli, path) for path in paths)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

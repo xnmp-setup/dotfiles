@@ -1,0 +1,13 @@
+[Desktop Entry]
+# Overrides the packaged entry so files open through obsidian-open-new-tab.
+# TryExec hides it where Obsidian isn't installed; the icon comes from the package.
+Name=Obsidian
+Comment=Markdown notes and knowledge base
+Exec={{ .chezmoi.homeDir }}/.local/bin/obsidian-open-new-tab %U
+TryExec=obsidian
+Terminal=false
+Type=Application
+Icon=obsidian
+StartupWMClass=md.obsidian.Obsidian
+MimeType=text/markdown;text/x-markdown;x-scheme-handler/obsidian;
+Categories=Office;
