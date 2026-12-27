@@ -196,7 +196,7 @@ THEME = os.environ.get("STATUSLINE_THEME", "dark")
 PALETTES = {
     "dark": {
         "cwd": ("5;236", "110"), "branch": "155",
-        "context_text_scale": 1.0,
+        "context_text_scale": 1.0, "label": "245",
         "models": {"Opus": "208", "Sonnet": "216", "Haiku": "223", "Fable": "204",
                    "DS Flash": "81", "DS Pro": "75"},
         "rewarm": ("203", "179", "108"),
@@ -204,7 +204,7 @@ PALETTES = {
     },
     "light": {
         "cwd": ("2;228;228;228", "24"), "branch": "28",
-        "context_text_scale": 0.6,
+        "context_text_scale": 0.6, "label": "243",
         "models": {"Opus": "166", "Sonnet": "172", "Haiku": "130", "Fable": "161",
                    "DS Flash": "31", "DS Pro": "25"},
         "rewarm": ("160", "136", "65"),
@@ -217,11 +217,12 @@ PALETTES = {
 # repurpose (ghostty-agent-integration.zsh rewrites 255 as a state channel).
 PALETTE = PALETTES.get(THEME, PALETTES["dark"])
 MODEL_COLORS = PALETTE["models"]
+CONTEXT_LABEL_COLOR = PALETTE["label"]
 REWARM_COLORS = PALETTE["rewarm"]
 CACHE_COLD_COLOR = PALETTE["cache_cold"]
 
 # Context usage at or below this percentage is not worth showing.
-CONTEXT_MIN_PCT = 30
+CONTEXT_MIN_PCT = 40
 
 # Continuous context color. The used proportion maps to a smooth
 # green -> yellow -> red gradient (truecolor RGB) instead of 3 discrete buckets.
@@ -314,8 +315,8 @@ def format_cost(usd):
     return "<1c"
 
 def render_context_pct(m):
-    """Replace " [████░░░░] Xk/Yk (N%)" with " N%", or with nothing while usage is
-    at or below CONTEXT_MIN_PCT."""
+    """Replace " [████░░░░] Xk/Yk (N%)" with " N% ctx", or with nothing while
+    usage is at or below CONTEXT_MIN_PCT. The label is grey like quota_pace.py ones."""
     bar, label = m.group(1), m.group(2)  # e.g. ████░░░░ and 203k/1.0M (20%)
 
     proportion = bar.count("█") / len(bar)
@@ -339,7 +340,7 @@ def render_context_pct(m):
         return ""
     scale = PALETTE["context_text_scale"]
     r, g, b = (round(c * scale) for c in context_color(proportion, cutoff))
-    return f" \x1b[38;2;{r};{g};{b}m{pct}%\x1b[39m"
+    return f" \x1b[38;2;{r};{g};{b}m{pct}%\x1b[38;5;{CONTEXT_LABEL_COLOR}m ctx\x1b[39m"
 
 SEP = " | "  # separator used by ccstatusline (can be NBSP or regular space)
 NBSP_SEP = "\xa0|\xa0"

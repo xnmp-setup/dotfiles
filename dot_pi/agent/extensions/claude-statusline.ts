@@ -1,6 +1,6 @@
 // Pi footer in the style of the Claude Code status line (~/.claude/statusline.sh):
 //
-//    chezmoi  ⎇ main • opus-5-5 med 45%  34/43% wtd · …
+//    chezmoi  ⎇ main • opus-5-5 med 45% ctx  34/43% wtd · …
 //
 // cwd, git branch, the model without provider or "claude-" prefix plus the
 // thinking level, the context usage once it is above CONTEXT_MIN_PCT (turning
@@ -55,7 +55,7 @@ const WEEK_MIN = 10_080;
 // Pi compacts once fewer than compaction.reserveTokens are free (settings.md).
 const DEFAULT_RESERVE_TOKENS = 16_384;
 // Context usage at or below this percentage is not worth showing.
-const CONTEXT_MIN_PCT = 30;
+const CONTEXT_MIN_PCT = 40;
 
 type Theme = "light" | "dark";
 type Rgb = [number, number, number];
@@ -68,12 +68,14 @@ const PALETTES = {
 		cwd: ["5;236", "110"],
 		branch: "155",
 		contextTextScale: 1.0,
+		label: "245",
 		models: { opus: "208", sonnet: "216", haiku: "223", fable: "204", deepseek: "81", other: "80" },
 	},
 	light: {
 		cwd: ["2;228;228;228", "24"],
 		branch: "28",
 		contextTextScale: 0.6,
+		label: "243",
 		models: { opus: "166", sonnet: "172", haiku: "130", fable: "161", deepseek: "31", other: "30" },
 	},
 } as const;
@@ -137,7 +139,7 @@ function modelLabel(id: string): string {
 	return id.replace(/^claude-/i, "");
 }
 
-/** "45%", or "" while usage is unknown or at or below CONTEXT_MIN_PCT. */
+/** "45% ctx", or "" while usage is unknown or at or below CONTEXT_MIN_PCT. */
 function contextPct(ctx: ExtensionContext, theme: Theme): string {
 	const usage = ctx.getContextUsage();
 	const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
@@ -147,9 +149,9 @@ function contextPct(ctx: ExtensionContext, theme: Theme): string {
 	if (pct <= CONTEXT_MIN_PCT) return "";
 	const reserve = reserveTokens();
 	const cutoff = window > reserve ? (window - reserve) / window : 0.8;
-	const scale = PALETTES[theme].contextTextScale;
+	const { contextTextScale: scale, label } = PALETTES[theme];
 	const [r, g, b] = contextColor(proportion, cutoff).map((c) => Math.round(c * scale));
-	return `\x1b[38;2;${r};${g};${b}m${pct}%\x1b[0m`;
+	return `\x1b[38;2;${r};${g};${b}m${pct}%\x1b[38;5;${label}m ctx\x1b[0m`;
 }
 
 // --- quota sources -----------------------------------------------------------
