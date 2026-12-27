@@ -6,7 +6,7 @@ agy pipes its session state as JSON to this command (settings.json
 it prints, stacked under its built-in status line. The output is the segment
 Claude Code's status line ends with,
 
-    80/120 today · 34/43% wtd · 40/80% ses
+    34/43% wtd · 40/80% ses
 
 rendered by ~/.claude/scripts/quota_pace.py (see its docstring for what the
 figures mean). This script only adapts agy's quota to that script's input.

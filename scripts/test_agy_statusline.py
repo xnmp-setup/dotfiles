@@ -118,7 +118,7 @@ class Cli(unittest.TestCase):
         p = payload(**{"gemini-weekly": bucket(0.75, timedelta(days=6)),
                        "gemini-5h": bucket(0.9, timedelta(hours=4))})
         self.assertRegex(self.run_script(json.dumps(p)),
-                         r"^\d+/\d+ today · 25/\d+% wtd · 10/\d+% ses$")
+                         r"^25/\d+% wtd · 10/\d+% ses$")
         state = self.home / "state" / "claude-statusline"
         self.assertEqual(sorted(f.name for f in state.glob("*.json")),
                          ["quota-pace-antigravity-gemini.json"])

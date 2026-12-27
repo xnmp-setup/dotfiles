@@ -1,6 +1,6 @@
 // Pi footer in the style of the Claude Code status line (~/.claude/statusline.sh):
 //
-//    chezmoi  ⎇ main • opus-5-5 med 45%  80/120 today · …
+//    chezmoi  ⎇ main • opus-5-5 med 45%  34/43% wtd · …
 //
 // cwd, git branch, the model without provider or "claude-" prefix plus the
 // thinking level, the context usage once it is above CONTEXT_MIN_PCT (turning

@@ -3,15 +3,8 @@
 
 Reads the status-line JSON on stdin and prints one coloured segment:
 
-    80/120 today · 34/43% wtd · 40/80% ses
+    34/43% wtd · 40/80% ses
 
-"today" is in even-day units: 100 = one even day, i.e. 1/7 of the weekly
-limit. "ses" is on its own 0..100 scale.
-
-today - usage since local midnight / today's allowance. The allowance spreads
-        whatever weekly quota was left at midnight evenly over the time until
-        the weekly reset, and takes today's share; frugal days earlier in the
-        week raise it above 100, heavy days lower it.
 wtd   - week to date: percent of the 7-day limit used / percent an even pace
         would have used by now (it rises continuously, not once a day).
 ses   - percent of the 5-hour limit used / percent of the session elapsed
@@ -48,10 +41,8 @@ RESET_DROP between them is an early reset; from then on the readings around
 it serve as anchors, which also rules out the untimed ones. Smaller drops are
 taken for concurrent sessions reporting slightly out of order.
 
-Days and resets: "today" begins at local midnight, or at the window's start
-or a detected reset if later; the allowance is measured over the window from
-that point. The on-track figure is measured from the window's start or the
-last detected reset.
+The weekly on-track figure is measured from the window's start or the last
+detected reset.
 
 Prints nothing when the payload has no weekly limit (API-key or third-party
 model sessions), and omits "ses" when there is no open 5-hour window.
@@ -67,7 +58,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime, time as dtime, timedelta, tzinfo
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Mapping, Optional, Sequence
 
@@ -77,11 +68,8 @@ except ImportError:  # pragma: no cover - not on a POSIX system
     fcntl = None
 
 DAY = 86_400
-WEEK_DAYS = 7
-WEEK = WEEK_DAYS * DAY
+WEEK = 7 * DAY
 FIVE_HOURS = 5 * 3_600
-# Display units per weekly %-point: 100 units = one even day = 100/7 %.
-UNITS_PER_WEEK_PCT = float(WEEK_DAYS)
 OVER_FACTOR = 1.0       # above pace -> orange
 WAY_OVER_FACTOR = 1.5   # 50% above pace -> red
 SESSION_WARN = 0.75     # share of the 5-hour limit used -> orange
@@ -175,22 +163,8 @@ class Series:
 class Pace:
     used: float                         # weekly used %
     on_track: float                     # weekly % an even pace allows by now
-    day_used: float                     # today's usage, 100 = one even day
-    day_quota: float                    # today's allowance, same units
     session_used: Optional[float] = None   # % of the 5-hour limit used (0..100)
     session_quota: Optional[float] = None  # % of the session elapsed: usage on track
-
-
-def local_day(now: float, tz: Optional[tzinfo] = None) -> tuple:
-    """(start, end) epochs of the calendar day containing `now`.
-
-    tz=None means the system's local zone. Days around DST changes are 23 or
-    25 hours long, which this honours.
-    """
-    date = datetime.fromtimestamp(now, tz).date()
-    start = datetime.combine(date, dtime(), tzinfo=tz)
-    end = datetime.combine(date + timedelta(days=1), dtime(), tzinfo=tz)
-    return start.timestamp(), end.timestamp()
 
 
 def _windows(reading: Reading) -> tuple:
@@ -289,11 +263,6 @@ def value_at(s: Series, epoch: float, t: float) -> Optional[float]:
     return max(values, default=None)
 
 
-def first_after(s: Series, t: float) -> Optional[float]:
-    later = [p for p in (*s.anchors, *s.usable()) if p.at > t]
-    return min(later, key=lambda p: p.at).used if later else None
-
-
 def current_used(s: Series, now: float, reported: float) -> float:
     """Used % now; `reported` is the rendering payload's untimed figure."""
     s = replace(s, updates=s.updates + (Point(now, reported, timed=False),))
@@ -305,24 +274,10 @@ def current_used(s: Series, now: float, reported: float) -> float:
     return known if known is not None else reported
 
 
-def compute_pace(
-    reading: Reading,
-    week: Series,
-    five: Optional[Series] = None,
-    tz: Optional[tzinfo] = None,
-) -> Pace:
+def compute_pace(reading: Reading, week: Series, five: Optional[Series] = None) -> Pace:
     now, resets_at = reading.now, reading.week.resets_at
     epoch = epoch_start(week)
     used = current_used(week, now, reading.week.used)
-    midnight, next_midnight = local_day(now, tz)
-    day_start, day_end = max(midnight, epoch), min(next_midnight, resets_at)
-    start_value = value_at(week, epoch, day_start)
-    if start_value is None:
-        # Nothing seen before today: count from the earliest reading today,
-        # or, on a first ever run, from now.
-        start_value = first_after(week, day_start)
-    baseline = min(used, used if start_value is None else start_value)
-    today_share = max(0.0, day_end - day_start) / max(1.0, resets_at - day_start)
     session_used = session_quota = None
     if five is not None and reading.five is not None:
         session_used = current_used(five, now, reading.five.used)
@@ -330,14 +285,12 @@ def compute_pace(
     return Pace(
         used=used,
         on_track=min(100.0, max(0.0, (now - epoch) / max(1.0, resets_at - epoch) * 100.0)),
-        day_used=(used - baseline) * UNITS_PER_WEEK_PCT,
-        day_quota=max(0.0, 100.0 - baseline) * today_share * UNITS_PER_WEEK_PCT,
         session_used=session_used,
         session_quota=session_quota,
     )
 
 
-def pace_for(reading: Reading, state: State, samples: Sequence, tz: Optional[tzinfo] = None) -> Pace:
+def pace_for(reading: Reading, state: State, samples: Sequence) -> Pace:
     """Pace from the reading, the persisted updates and the bar's anchors."""
     week_anchors = [Point(at, used) for at, used, _ in samples]
     week = series(reading.week, WEEK, week_anchors, state.week, reading.now)
@@ -345,7 +298,7 @@ def pace_for(reading: Reading, state: State, samples: Sequence, tz: Optional[tzi
     if reading.five is not None:
         five_anchors = [Point(at, f) for at, _, f in samples if f is not None]
         five = series(reading.five, FIVE_HOURS, five_anchors, state.five, reading.now)
-    return compute_pace(reading, week, five, tz)
+    return compute_pace(reading, week, five)
 
 
 def severity(value: float, allowance: float) -> str:
@@ -381,13 +334,12 @@ def render(pace: Pace, theme: str = "dark") -> str:
     def seg(label: str, text: str, level: str) -> str:
         return f"\x1b[38;5;{p[level]}m{text}\x1b[38;5;{p['label']}m {label}\x1b[0m"
 
-    def pair(label: str, used: float, quota: float, suffix: str = "", level: str = "") -> str:
-        return seg(label, f"{round(used)}/{round(quota)}{suffix}", level or severity(used, quota))
+    def pair(label: str, used: float, on_track: float, level: str) -> str:
+        return seg(label, f"{round(used)}/{round(on_track)}%", level)
 
     parts = [
-        pair("today", pace.day_used, pace.day_quota),
-        pair("wtd", pace.used, pace.on_track, "%",
-             level=severity(pace.used, max(pace.on_track, WEEK_PACE_FLOOR))),
+        pair("wtd", pace.used, pace.on_track,
+             severity(pace.used, max(pace.on_track, WEEK_PACE_FLOOR))),
     ]
     if pace.session_used is not None and pace.session_quota is not None:
         # Worse of: ahead of the on-track pace, or nearly out of session.
@@ -397,7 +349,7 @@ def render(pace: Pace, theme: str = "dark") -> str:
             session_severity(pace.session_used, 100.0),
             key=levels.index,
         )
-        parts.append(pair("ses", pace.session_used, pace.session_quota, "%", level=level))
+        parts.append(pair("ses", pace.session_used, pace.session_quota, level))
     sep = f"\x1b[38;5;{p['label']}m · \x1b[0m"
     return sep.join(parts)
 
