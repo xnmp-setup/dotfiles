@@ -19,6 +19,7 @@ for _, module in ipairs({
     "app_switcher",
     "display_mirror",
     "expose",
+    "fullscreen_escape",
     "untiled_mode",
     "float_memory",
     "floating_snap",
@@ -1058,6 +1059,12 @@ hl.bind(mainMod .. " + H", hide_active_window)
 -- `hyprctl eval` runs in this config's Lua state (quickshell/dock/DockController.qml).
 _G.hide_active_window = hide_active_window
 hl.bind(mainMod .. " + F",      hl.dsp.window.fullscreen({ mode = "fullscreen" }))
+-- Double-tap Escape to exit fullscreen. non_consuming keeps single Escape taps
+-- flowing straight to apps (Vim, modals, menus); Mission Control suppresses it.
+local fullscreen_escape = require("fullscreen_escape").new(hl, {
+    suppressed = expose.is_active,
+})
+hl.bind("Escape", fullscreen_escape.press, { non_consuming = true, transparent = true })
 hl.bind(mainMod .. " + grave",  hl.dsp.focus({ workspace = "previous_per_monitor" }))
 
 -- Media Keys
