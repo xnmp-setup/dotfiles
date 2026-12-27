@@ -1,12 +1,12 @@
 // Pi footer in the style of the Claude Code status line (~/.claude/statusline.sh):
 //
-//    chezmoi  ⎇ main • opus-5-5 med [ 20% of 1.0M  ]  80/120 today · …
+//    chezmoi  ⎇ main • opus-5-5 med 45%  80/120 today · …
 //
 // cwd, git branch, the model without provider or "claude-" prefix plus the
-// thinking level, a context bar that turns red as it nears auto-compaction,
-// and the quota pace segment of the model's subscription. It replaces Pi's
-// built-in footer, dropping its token/cache/cost line; extension statuses
-// (ctx.ui.setStatus) keep their own line below.
+// thinking level, the context usage once it is above CONTEXT_MIN_PCT (turning
+// red as it nears auto-compaction), and the quota pace segment of the model's
+// subscription. It replaces Pi's built-in footer, dropping its token/cache/cost
+// line; extension statuses (ctx.ui.setStatus) keep their own line below.
 //
 // The quota segment is rendered by ~/.claude/scripts/quota_pace.py (chezmoi)
 // from the 5-hour and weekly windows of the model's provider:
@@ -54,27 +54,26 @@ const FIVE_HOURS_MIN = 300;
 const WEEK_MIN = 10_080;
 // Pi compacts once fewer than compaction.reserveTokens are free (settings.md).
 const DEFAULT_RESERVE_TOKENS = 16_384;
-const BAR_WIDTH = 16;
+// Context usage at or below this percentage is not worth showing.
+const CONTEXT_MIN_PCT = 30;
 
 type Theme = "light" | "dark";
 type Rgb = [number, number, number];
 type QuotaWindow = { used_percentage: number; resets_at: number };
 type Limits = { seven_day?: QuotaWindow; five_hour?: QuotaWindow };
 
-// Same palette as ~/.claude/statusline.sh. Backgrounds are SGR specs after "48;".
+// Same palette as ~/.claude/statusline.sh. The cwd background is an SGR spec after "48;".
 const PALETTES = {
 	dark: {
 		cwd: ["5;236", "110"],
 		branch: "155",
-		bgEmpty: "5;238",
-		emptyTextScale: 1.0,
+		contextTextScale: 1.0,
 		models: { opus: "208", sonnet: "216", haiku: "223", fable: "204", deepseek: "81", other: "80" },
 	},
 	light: {
 		cwd: ["2;228;228;228", "24"],
 		branch: "28",
-		bgEmpty: "2;228;228;228",
-		emptyTextScale: 0.6,
+		contextTextScale: 0.6,
 		models: { opus: "166", sonnet: "172", haiku: "130", fable: "161", deepseek: "31", other: "30" },
 	},
 } as const;
@@ -110,7 +109,7 @@ function reserveTokens(): number {
 	return Number.isSafeInteger(value) && value >= 0 ? value : DEFAULT_RESERVE_TOKENS;
 }
 
-function barColor(proportion: number, cutoff: number): Rgb {
+function contextColor(proportion: number, cutoff: number): Rgb {
 	const t = Math.max(0, Math.min(1, cutoff ? proportion / cutoff : proportion));
 	for (let i = 0; i < GRADIENT.length - 1; i++) {
 		const [t0, c0] = GRADIENT[i];
@@ -121,10 +120,6 @@ function barColor(proportion: number, cutoff: number): Rgb {
 		}
 	}
 	return GRADIENT[GRADIENT.length - 1][1];
-}
-
-function formatTokens(n: number): string {
-	return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`;
 }
 
 function family(id: string): keyof (typeof PALETTES)["dark"]["models"] {
@@ -142,32 +137,19 @@ function modelLabel(id: string): string {
 	return id.replace(/^claude-/i, "");
 }
 
-function centre(text: string, width: number): string {
-	if (text.length >= width) return text.slice(0, width);
-	const left = Math.floor((width - text.length) / 2);
-	return " ".repeat(left) + text + " ".repeat(width - text.length - left);
-}
-
-function contextBar(ctx: ExtensionContext, theme: Theme): string {
+/** "45%", or "" while usage is unknown or at or below CONTEXT_MIN_PCT. */
+function contextPct(ctx: ExtensionContext, theme: Theme): string {
 	const usage = ctx.getContextUsage();
 	const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
-	if (!window) return "";
-	const palette = PALETTES[theme];
-	const known = usage?.tokens != null;
-	const proportion = known ? Math.max(0, Math.min(1, usage!.tokens! / window)) : 0;
+	if (!window || usage?.tokens == null) return "";
+	const proportion = Math.max(0, Math.min(1, usage.tokens / window));
+	const pct = Math.round(proportion * 100);
+	if (pct <= CONTEXT_MIN_PCT) return "";
 	const reserve = reserveTokens();
 	const cutoff = window > reserve ? (window - reserve) / window : 0.8;
-	const pct = known ? `${Math.round(proportion * 100)}%` : "?";
-	const text = centre(`${pct} of ${formatTokens(window)}`, BAR_WIDTH);
-	const split = Math.round(proportion * BAR_WIDTH);
-	let [r, g, b] = barColor(proportion, cutoff);
-	let out = "";
-	if (split > 0) out += `\x1b[48;2;${r};${g};${b};38;5;0m${text.slice(0, split)}`;
-	if (split < BAR_WIDTH) {
-		[r, g, b] = [r, g, b].map((c) => Math.round(c * palette.emptyTextScale)) as Rgb;
-		out += `\x1b[48;${palette.bgEmpty};38;2;${r};${g};${b}m${text.slice(split)}`;
-	}
-	return `${out}\x1b[0m`;
+	const scale = PALETTES[theme].contextTextScale;
+	const [r, g, b] = contextColor(proportion, cutoff).map((c) => Math.round(c * scale));
+	return `\x1b[38;2;${r};${g};${b}m${pct}%\x1b[0m`;
 }
 
 // --- quota sources -----------------------------------------------------------
@@ -414,8 +396,8 @@ export default function (pi: ExtensionAPI) {
 					}
 					parts.push(` • \x1b[38;5;${color}m${label}\x1b[0m`);
 				}
-				const bar = contextBar(ctx, theme);
-				if (bar) parts.push(` ${bar}`);
+				const context = contextPct(ctx, theme);
+				if (context) parts.push(` ${context}`);
 				if (quota) parts.push(`  ${quota}`);
 				const lines = [truncateToWidth(parts.join(""), width, "…")];
 				const statuses = [...footerData.getExtensionStatuses().entries()]
