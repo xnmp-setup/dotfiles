@@ -528,6 +528,58 @@ windows_chrome_section() {
   fi
 }
 
+windows_agy_section() {
+  local win_agy_dir="$windows_home/.gemini/antigravity-cli"
+  [[ -d "$win_agy_dir" ]] || return 0
+  local win_agy_bin="" candidate win_agy_custom_ok=0
+  win_agy_bin=$(type -P agy.exe 2>/dev/null || true)
+  if [[ -z "$win_agy_bin" ]]; then
+    for candidate in \
+      "$windows_home/.local/bin/agy.exe" \
+      "$win_agy_dir/bin/agy.exe" \
+      "$windows_home/AppData/Local/Programs/Antigravity/agy.exe"; do
+      if [[ -x "$candidate" ]]; then
+        win_agy_bin="$candidate"
+        break
+      fi
+    done
+  fi
+  agy_supports_custom_themes "$win_agy_bin" && win_agy_custom_ok=1
+  apply_agy_theme "Antigravity CLI (Windows)" "$win_agy_dir" "$win_agy_custom_ok"
+}
+
+apply_agy_theme() {
+  local label="$1" dir="$2" custom_ok="$3"
+  local settings="$dir/settings.json" theme="$dir/themes/desktop.json"
+
+  if (( custom_ok )); then
+    if agy_write_desktop_theme "$theme_mode" "$theme"; then
+      if agy_set_color_scheme desktop "$settings"; then
+        echo "  ✓ $label → $theme_mode (live via theme \"desktop\")"
+        if (( agy_theme_reselected )); then
+          echo "    selected colorScheme \"desktop\" in $settings"
+          reload+=("$label: run /theme desktop (or restart once) in already-open agy sessions; switches live after that")
+        else
+          reload+=("$label: recolours live (theme \"desktop\")")
+        fi
+        ((changed++))
+      else
+        skipped+=("$label settings ($agy_theme_error; wrote $theme)")
+      fi
+    else
+      skipped+=("$label ($agy_theme_error)")
+    fi
+  else
+    if agy_set_color_scheme "$theme_mode" "$settings"; then
+      echo "  ✓ $label → $theme_mode"
+      reload+=("$label: restart agy sessions (colorScheme \"$theme_mode\")")
+      ((changed++))
+    else
+      skipped+=("$label ($agy_theme_error)")
+    fi
+  fi
+}
+
 theme_section_start g560_section
 theme_section_start hue_section
 if [[ -n "$windows_home" ]]; then
@@ -535,6 +587,7 @@ if [[ -n "$windows_home" ]]; then
   theme_section_start windows_wallpaper_section
   theme_section_start windows_tauri_explorer_section
   theme_section_start windows_theme_lists_section
+  theme_section_start windows_agy_section
 fi
 
 # --- Micro ---
@@ -1612,17 +1665,16 @@ else
 fi
 
 # --- Antigravity CLI (agy) ---
-# Built-in light/dark scheme from the theme mode (see lib/agy-theme.sh). Not
-# gated on the agy binary, like Starship above: chezmoi already manages this
-# settings file everywhere for the status line, and it is harmless unused.
-agy_settings="$HOME/.gemini/antigravity-cli/settings.json"
-if agy_set_color_scheme "$theme_mode" "$agy_settings"; then
-  echo "  ✓ Antigravity CLI → $theme_mode"
-  reload+=("Antigravity CLI: restart agy sessions (colorScheme \"$theme_mode\")")
-  ((changed++))
-else
-  skipped+=("Antigravity CLI ($agy_theme_error)")
-fi
+# Custom theme ~/.gemini/antigravity-cli/themes/desktop.json watched live by
+# agy v1.6.1+ (see lib/agy-theme.sh), with settings.json pointed at "desktop".
+# Older agy (< 1.6.1) falls back to the built-in "light"/"dark" colorScheme.
+# Not gated on the agy binary for $HOME, like Starship above: chezmoi already
+# manages ~/.gemini/antigravity-cli/settings.json everywhere for the status
+# line, and it is harmless unused. Windows-native agy runs in the background
+# section windows_agy_section above.
+agy_custom_ok=0
+agy_supports_custom_themes && agy_custom_ok=1
+apply_agy_theme "Antigravity CLI" "$HOME/.gemini/antigravity-cli" "$agy_custom_ok"
 
 # Collect the sections started in the background.
 theme_sections_finish

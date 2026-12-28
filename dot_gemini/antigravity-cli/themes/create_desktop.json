@@ -1,0 +1,7 @@
+{
+  "name": "desktop",
+  "base": "dark",
+  "light": false,
+  "paintScreen": false,
+  "chromaStyle": "github-dark"
+}
