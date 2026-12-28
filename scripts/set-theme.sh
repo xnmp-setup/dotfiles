@@ -34,6 +34,8 @@ source "$set_theme_script_dir/lib/rex-windows-theme.sh"
 source "$set_theme_script_dir/lib/desktop-color-scheme.sh"
 # shellcheck source=lib/g560-theme.sh
 source "$set_theme_script_dir/lib/g560-theme.sh"
+# shellcheck source=lib/hue-theme.sh
+source "$set_theme_script_dir/lib/hue-theme.sh"
 # shellcheck source=lib/mako-theme.sh
 source "$set_theme_script_dir/lib/mako-theme.sh"
 # shellcheck source=lib/starship-theme.sh
@@ -353,6 +355,33 @@ g560_section() {
   fi
 }
 
+# --- Philips Hue light bars ---
+# Hue Play light bars follow the theme accent over the local Hue Bridge CLIP
+# API v2 (~/.local/bin/hue, lib/hue-theme.sh). Because the bridge is reached
+# over LAN HTTPS, the same path works on Linux, Windows (WSL), and macOS.
+# Unpaired machines, away-from-home networks, and bridges without light bars
+# exit 3 and stay quiet; light bars that are turned off exit 4 and stay off.
+hue_section() {
+  local hue_status=0
+  if ! hue_theme_bin >/dev/null 2>&1; then
+    return 0
+  fi
+  if ! hue_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(hue_colour_file)"; then
+    skipped+=("Hue light bars ($hue_theme_error)")
+    return 0
+  fi
+  hue_apply_theme_colour "$(<"$(hue_colour_file)")" "$theme_mode" || hue_status=$?
+  case "$hue_status" in
+    0)
+      echo "  ✓ Hue light bars → #$(<"$(hue_colour_file)") ($hue_theme_targets)"
+      ((changed++))
+      ;;
+    3) ;;
+    4) skipped+=("Hue light bars (off)") ;;
+    *) skipped+=("Hue light bars ($hue_theme_error)") ;;
+  esac
+}
+
 # --- Windows (WSL only) ---
 # Windows apps read their own profile, not the WSL home: the desktop wallpaper
 # must sit on the Windows filesystem, and Chrome takes its colour from a policy
@@ -484,6 +513,7 @@ windows_chrome_section() {
 }
 
 theme_section_start g560_section
+theme_section_start hue_section
 if [[ -n "$windows_home" ]]; then
   theme_section_start windows_colour_mode_section
   theme_section_start windows_wallpaper_section

@@ -97,3 +97,9 @@ trusted_hash = "sha256:e94985131fd32938c219616130ca61158110d11a57c490ad17c11ff35
 command = "/home/chong/.local/bin/uvx"
 args = ["blender-mcp"]
 startup_timeout_sec = 60
+
+[mcp_servers.hue]
+# Local Philips Hue Bridge CLI/MCP server (~/.local/bin/hue). Safe when unpaired:
+# starts cleanly and prompts to run `hue pair` only if a tool is called.
+command = "hue"
+args = ["mcp"]

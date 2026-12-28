@@ -65,6 +65,29 @@ with the theme hue") against this rule.
 the background on light themes (16% on dark). A saturated tint under dark ink
 reads muddy.
 
+### Physical LED lighting: Philips Hue Play & Logitech G560 (`hue-theme.sh`, `g560-theme.sh`)
+
+Dark-theme UI accents are deliberately pastel so they stay readable on dark
+surfaces (e.g. Blood Rose's `#e583b5` has only 43% HSV saturation). Sent
+directly to physical LEDs, pastel chromaticity sits close to white and fires
+all three LED channels brightly, making the wall glow pale and glaring.
+
+- Both `hue theme` (`~/.local/bin/hue`) and `g560_led_colour`
+  (`scripts/lib/g560-theme.sh`) deepen HSV saturation with `s' = 1 - (1 - s)^3`
+  while keeping the exact hue, before sRGB → linear conversion (and Gamut C
+  clamping on Hue). Pure greys stay grey, muted neutrals (`mapquest`,
+  `catppuccin-lavender`) keep a soft tint, and pastels (`33–60%` S) become rich
+  matching LED colours (`70–93%` S; Blood Rose `#e583b5` → `#e52b8a` on Hue,
+  `#780427` on G560).
+- Hue brightness defaults to **25%** (overridable via `theme_brightness`,
+  `theme_brightness_dark`, or `theme_brightness_light` in
+  `~/.config/hue/config.json`, or `--brightness` / `--keep-brightness`).
+- Only Hue Play light bars (`metadata.archetype == "hue_play"`, overridable via
+  `theme_targets` in `~/.config/hue/config.json`) are updated, and bars that
+  are powered off stay off. Because the bridge is reached over LAN HTTPS, the
+  same path runs on Linux, Windows (WSL / Raycast), and macOS; unpaired
+  machines or unreachable bridges stay silent.
+
 ## Translucency
 
 - Hyprland windows are translucent with blur. Light themes sit
