@@ -486,6 +486,8 @@ hl.on("hyprland.start", function()
     -- all. A new laptop picks the whole ladder up with no edit here, and a
     -- desktop never starts locking itself after ten idle minutes.
     hl.exec_cmd("sh -c 'ls -d /sys/class/power_supply/BAT* >/dev/null 2>&1 && exec hypridle'")
+    -- Sticky low-battery card. The script exits on a machine with no battery.
+    hl.exec_cmd("sh -c '\"$HOME\"/.local/bin/battery-notify'")
     -- scratchpad-autohide.sh and imv-splash.sh are gone: both tailed the event
     -- socket through socat to react to focus, which is an `hl.on` handler now.
 
