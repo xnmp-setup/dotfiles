@@ -57,6 +57,11 @@ hue flash [target] --color green --duration 3000
 
 # Apply a theme to Hue Play light bars (used by set-theme; light mode turns bars off)
 hue theme "#a7c080" [--mode dark|light] [--brightness 25] [--transition 400]
+
+# Power lifecycle (boot/wake restore from active theme, sleep/shutdown off, Linux daemon)
+hue power on [--wait-network 15]
+hue power off
+hue power watch --restore-on-start
 ```
 
 ## Target Resolution

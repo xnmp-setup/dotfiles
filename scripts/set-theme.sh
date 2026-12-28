@@ -387,6 +387,15 @@ hue_section() {
     3) ;;
     *) skipped+=("Hue light bars ($hue_theme_error)") ;;
   esac
+  if [[ -n "$windows_home" ]]; then
+    if [[ "$theme_mode" == light ]]; then
+      hue_sync_windows_state "$windows_home" light
+    elif [[ -f "$(hue_colour_file)" ]]; then
+      hue_sync_windows_state "$windows_home" "$theme_mode" "$(<"$(hue_colour_file)")"
+    else
+      hue_sync_windows_state "$windows_home" "$theme_mode"
+    fi
+  fi
 }
 
 # --- Windows (WSL only) ---

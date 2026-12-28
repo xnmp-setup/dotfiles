@@ -88,6 +88,15 @@ all three LED channels brightly, making the wall glow pale and glaring.
   bridge is reached over LAN HTTPS, the same path runs on Linux, Windows
   (WSL / Raycast), and macOS; unpaired machines or unreachable bridges stay
   silent.
+- Power lifecycle (boot/logon, sleep/wake, shutdown): on Linux,
+  `hue-lighting.service` runs `hue power watch --restore-on-start` using
+  `systemd-inhibit --what=sleep:shutdown --mode=delay` + `busctl monitor` so
+  bars turn off before networking tears down and restore on boot/wake (on for
+  dark themes, off for light). On Windows, `scripts/lib/hue-power-windows.ps1`
+  compiles a zero-console `.exe` (`%LOCALAPPDATA%\hue-lighting\HuePowerWatch.exe`)
+  started by per-user Scheduled Task `HueLightingPower` that listens to
+  `WM_POWERBROADCAST` (S3 & Modern Standby) and `WM_QUERYENDSESSION`/`WM_ENDSESSION`
+  using the pre-synced `%LOCALAPPDATA%\hue-lighting\state.json`.
 
 ## Translucency
 

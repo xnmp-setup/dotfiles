@@ -1,0 +1,24 @@
+# Syncs Philips Hue Play light bars with system power state and desktop theme:
+# - Boot / login / wake: turns bars on in the active dark theme's colour (25%),
+#   or leaves them off when the active theme is light.
+# - Sleep / shutdown: turns bars off while holding a logind delay inhibitor so
+#   the LAN request completes before networking goes down.
+#
+# Skips cleanly on machines without ~/.config/hue/config.json, under WSL
+# (where Windows runs HuePowerWatch natively), or without busctl.
+[Unit]
+Description=Sync Philips Hue Play light bars with power state and theme
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c '[ -f "%h/.config/hue/config.json" ] || [ -f "$${XDG_CONFIG_HOME}/hue/config.json" ]'
+ExecCondition=/bin/sh -c '[ -z "$${WSL_DISTRO_NAME:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ]'
+ExecCondition=/bin/sh -c 'command -v busctl >/dev/null 2>&1'
+ExecStart=%h/.local/bin/hue power watch --restore-on-start --wait-network 15
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target graphical-session.target

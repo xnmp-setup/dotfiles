@@ -1,0 +1,33 @@
+#!/bin/sh
+# Compile and register the native Windows HuePowerWatch.exe daemon when running
+# under WSL and Philips Hue is paired (~/.config/hue/config.json).
+#
+# Keyed on hue-power-windows.ps1 so it re-runs only when the Windows watcher
+# changes. No-op on Linux, macOS, or unpaired machines.
+# hue-power-windows.ps1: {{ include "scripts/lib/hue-power-windows.ps1" | sha256sum }}
+
+set -eu
+
+[ -n "${WSL_DISTRO_NAME:-}" ] || exit 0
+
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/hue/config.json"
+[ -f "$cfg" ] || exit 0
+
+hue_bin=$(command -v hue 2>/dev/null || printf '%s/.local/bin/hue' "$HOME")
+[ -x "$hue_bin" ] || exit 0
+command -v powershell.exe >/dev/null 2>&1 || exit 0
+command -v wslpath >/dev/null 2>&1 || exit 0
+
+win_profile=$(powershell.exe -NoProfile -NonInteractive -Command '[Environment]::GetFolderPath("UserProfile")' 2>/dev/null | tr -d '\r') || exit 0
+[ -n "$win_profile" ] || exit 0
+win_home=$(wslpath -u "$win_profile") || exit 0
+
+state_unix="$win_home/AppData/Local/hue-lighting/state.json"
+"$hue_bin" power sync-windows "$state_unix" >/dev/null 2>&1 || true
+
+ps_unix="${CHEZMOI_SOURCE_DIR:-$HOME/.local/share/chezmoi}/scripts/lib/hue-power-windows.ps1"
+ps_win=$(wslpath -w "$ps_unix") || exit 0
+state_win=$(wslpath -w "$state_unix") || exit 0
+
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps_win" -StatePath "$state_win" ||
+  printf 'windows Hue power watcher: skipped (install failed)\n' >&2

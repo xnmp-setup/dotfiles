@@ -294,6 +294,69 @@ try:
         res = run_cli("theme", "a7c080", "--key", "wrong-key", check=False)
         assert res.returncode == 5, (res.returncode, res.stdout, res.stderr)
 
+        # --- 2c. `hue power` lifecycle + busctl monitor parser + Windows sync ---
+        sample_busctl = [
+            '‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=42',
+            '  Sender=:1.5  Path=/org/freedesktop/login1  Interface=org.freedesktop.login1.Manager  Member=PrepareForSleep',
+            '  MESSAGE "b" {',
+            '          BOOLEAN true;',
+            '  };',
+            '‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=43',
+            '  Sender=:1.5  Path=/org/freedesktop/login1  Interface=org.freedesktop.login1.Manager  Member=PrepareForSleep',
+            '  MESSAGE "b" {',
+            '          BOOLEAN false;',
+            '  };',
+            '{"type":"signal","member":"PrepareForShutdown","payload":{"type":"b","data":[true]}}',
+        ]
+        events = list(hue.parse_login1_monitor_lines(sample_busctl))
+        assert events == [
+            ("PrepareForSleep", True),
+            ("PrepareForSleep", False),
+            ("PrepareForShutdown", True),
+        ], events
+
+        state_dir = os.path.join(tmp, "state")
+        os.makedirs(os.path.join(state_dir, "desktop-theme"), exist_ok=True)
+        os.makedirs(os.path.join(state_dir, "hue-lighting"), exist_ok=True)
+        base_env["XDG_STATE_HOME"] = state_dir
+
+        # Dark desktop theme -> `hue power on` turns Play bar ON with deepened accent at 25%
+        with open(os.path.join(state_dir, "desktop-theme", "current.json"), "w") as f:
+            json.dump({"slug": "blood-rose", "mode": "dark"}, f)
+        with open(os.path.join(state_dir, "hue-lighting", "colour"), "w") as f:
+            f.write("e583b5\n")
+        STATE["lights"][0]["on"]["on"] = False
+        STATE["puts"].clear()
+        res = run_cli("power", "on", "--json")
+        pw_on = json.loads(res.stdout)
+        assert pw_on["on"] is True and pw_on["brightness"] == 25.0
+        assert STATE["puts"][0][1]["on"] == {"on": True}
+
+        # `hue power off` turns Play bar OFF
+        STATE["lights"][0]["on"]["on"] = True
+        STATE["puts"].clear()
+        res = run_cli("power", "off", "--json")
+        assert json.loads(res.stdout)["on"] is False
+        assert STATE["puts"][0][1]["on"] == {"on": False}
+
+        # Light desktop theme -> `hue power on` keeps Play bar OFF
+        with open(os.path.join(state_dir, "desktop-theme", "current.json"), "w") as f:
+            json.dump({"slug": "catppuccin-latte", "mode": "light"}, f)
+        STATE["lights"][0]["on"]["on"] = True
+        STATE["puts"].clear()
+        res = run_cli("power", "on", "--json")
+        assert json.loads(res.stdout)["on"] is False
+        assert STATE["puts"][0][1]["on"] == {"on": False}
+
+        # `hue power sync-windows` writes self-contained state.json with precomputed xy & light IDs
+        win_state = os.path.join(tmp, "win", "state.json")
+        res = run_cli("power", "sync-windows", win_state, "--mode", "dark", "--hex", "e583b5", "--json")
+        synced = json.loads(open(win_state).read())
+        assert synced["mode"] == "dark"
+        assert synced["brightness"] == 25.0
+        assert len(synced["lights"]) == 1 and synced["lights"][0]["id"] == "light-play-1"
+        assert 0.44 <= synced["lights"][0]["xy"]["x"] <= 0.46
+
         # --- 3. MCP stdio server contract test ---
         mcp_requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},

@@ -111,3 +111,16 @@ hue_apply_theme_colour() {
   [[ -n "$hue_theme_error" ]] || hue_theme_error="hue theme failed (exit $rc)"
   return "$rc"
 }
+
+# Keep Windows's native HuePowerWatch state.json in sync with WSL's Hue config
+# and active theme so sleep/wake/shutdown works without WSL running.
+#   hue_sync_windows_state <windows-home-unix-path> [dark|light] [RRGGBB]
+hue_sync_windows_state() {
+  local win_home="$1" mode="${2:-}" hex="${3:-}" bin
+  local -a extra=()
+  [[ -n "$win_home" && -d "$win_home" ]] || return 0
+  bin=$(hue_theme_bin) || return 0
+  [[ -n "$mode" ]] && extra+=(--mode "$mode")
+  [[ -n "$hex" ]] && extra+=(--hex "${hex#\#}")
+  "$bin" power sync-windows "$win_home/AppData/Local/hue-lighting/state.json" "${extra[@]}" >/dev/null 2>&1 || true
+}
