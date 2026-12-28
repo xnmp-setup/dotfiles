@@ -49,6 +49,9 @@ end
 -- has to be remembered in Lua. Special workspaces never show in the status bar.
 M.HIDDEN_PREFIX = "special:app-hidden-"
 
+-- Long enough for the current dispatch to finish, too short to draw a frame.
+M.FOCUS_SETTLE_MS = 1
+
 function M.hidden_workspace(workspace_id)
     return M.HIDDEN_PREFIX .. tostring(workspace_id)
 end
@@ -63,6 +66,15 @@ function M.hidden_origin(workspace)
     local id = tonumber(name:sub(#M.HIDDEN_PREFIX + 1))
     if id and id > 0 and id == math.floor(id) then return id end
     return nil
+end
+
+-- Hyprland gained `window.minimize` in 0.57. Subscribing to it on an older one
+-- puts a config error on screen, so minimizing just stays inert there.
+function M.has_minimize_event(version)
+    local major, minor = tostring(version):match("^v?(%d+)%.(%d+)")
+    major, minor = tonumber(major), tonumber(minor)
+    if not major then return false end
+    return major > 0 or minor >= 57
 end
 
 -- Hiding is reserved for a lone floating window. A tiled one would leave a
@@ -180,12 +192,24 @@ function M.new(hl, window_actions, options)
     -- workspace over the blurred desktop, where Cmd+H cannot hide it again.
     -- Focusing a hidden window therefore unhides it. The move follows, so
     -- Hyprland closes the special it left and focuses the window.
+    local function unhide(window)
+        local origin = window and window.mapped and M.hidden_origin(window.workspace)
+        if not origin then return end
+        hl.dispatch(hl.dsp.window.move({ workspace = tostring(origin), window = window }))
+        window_actions.focus_exact(window)
+    end
+    -- Showing the special first focuses whichever window was last used there and
+    -- only then the requested one, with an event for each. Wait for that to
+    -- settle, or every raise would also bring back the last window hidden.
+    local settling = false
     hl.on("window.active", function()
         local active = hl.get_active_window()
-        local origin = active and active.mapped and M.hidden_origin(active.workspace)
-        if not origin then return end
-        hl.dispatch(hl.dsp.window.move({ workspace = tostring(origin), window = active }))
-        window_actions.focus_exact(active)
+        if settling or not (active and M.hidden_origin(active.workspace)) then return end
+        settling = true
+        hl.timer(function()
+            settling = false
+            unhide(hl.get_active_window())
+        end, { timeout = M.FOCUS_SETTLE_MS, type = "oneshot" })
     end)
 
     hl.on("window.open", function(window)
@@ -337,25 +361,25 @@ function M.new(hl, window_actions, options)
         end
     end
 
-    local function hide_active()
-        local active = hl.get_active_window()
-        local workspace = active and active.workspace
-        if not (active and active.mapped and not active.pinned
+    local function hide(window)
+        if options.suspended and options.suspended() then return false end
+        local workspace = window and window.workspace
+        if not (window and window.mapped and not window.pinned
             and workspace and type(workspace.id) == "number" and workspace.id > 0)
         then
             return false
         end
 
-        local tabbed = active.group and (active.group.size or 0) > 1
+        local tabbed = window.group and (window.group.size or 0) > 1
         if tabbed then
-            hl.dispatch(hl.dsp.window.move({ out_of_group = true, window = active }))
+            hl.dispatch(hl.dsp.window.move({ out_of_group = true, window = window }))
         end
         -- Hyprland's Lua window.move ignores `silent`; only `follow = false`
         -- keeps the view where it is.
         hl.dispatch(hl.dsp.window.move({
             workspace = M.hidden_workspace(workspace.id),
             follow = false,
-            window = active,
+            window = window,
         }))
         if tabbed and options.dissolve_lone_groups then
             options.dissolve_lone_groups()
@@ -363,9 +387,18 @@ function M.new(hl, window_actions, options)
         return true
     end
 
+    -- Hyprland has no minimized state of its own, so minimizing is hiding.
+    -- Taskbars raise this event natively; an app's own minimize button raises
+    -- it only while plugins/minimize_bridge.cpp is loaded.
+    if M.has_minimize_event(hl.version()) then
+        hl.on("window.minimize", function(window, minimized)
+            if minimized then hide(window) else unhide(window) end
+        end)
+    end
+
     return {
         toggle = toggle,
-        hide_active = hide_active,
+        hide_active = function() return hide(hl.get_active_window()) end,
         consume_managed_launch = function(window)
             local id = window_model.id(window)
             if not id then return false end

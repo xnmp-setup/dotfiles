@@ -11,6 +11,7 @@ local fullscreen_escapes = require("fullscreen_escape")
 local gap_steps      = require("gaps")
 local group_actions  = require("group_actions")
 local host_capabilities = require("host_capabilities")
+local minimize_bridge = require("minimize_bridge")
 local nightlights     = require("nightlight")
 local page_key_routing = require("page_key_routing")
 local scratchpads    = require("scratchpad")
@@ -134,6 +135,7 @@ local function fake_runtime(spec)
                 toggle_special = command("toggle_special"),
             },
         },
+        version = function() return spec.version or "0.57.2" end,
         exec_cmd = function(cmd, options)
             executions[#executions + 1] = { cmd = cmd, options = options }
         end,
@@ -796,6 +798,7 @@ do
     special.monitor = hl.get_active_monitor()
     hl.dispatch(hl.dsp.focus({ window = explorer }))
     control.emit("window.active")
+    control.run_timer(app_switcher.FOCUS_SETTLE_MS)
     equal("a hidden window the dock focuses returns to its workspace",
         explorer.workspace.id, 3)
     check("the hidden special is no longer shown",
@@ -805,6 +808,122 @@ do
     check("the unhidden window can be hidden again", switcher.hide_active())
     equal("hiding it again sends it back to the hidden special",
         explorer.workspace.name, app_switcher.hidden_workspace(3))
+end
+
+-- Minimize requests, from an app's own button or a taskbar, hide the window the
+-- request names, which need not be the focused one.
+do
+    local ws = { id = 2, name = "2" }
+    local notes = window("min-notes", "obsidian", ws, 1)
+    local terminal = window("min-terminal", "org.wezfurlong.wezterm", ws, 0)
+    local suspended = false
+    local hl, control = fake_runtime({
+        active = terminal,
+        windows = { notes, terminal },
+        workspace = ws,
+    })
+    app_switcher.new(hl, window_actions.new(hl), {
+        suspended = function() return suspended end,
+    })
+
+    suspended = true
+    control.emit("window.minimize", notes, true)
+    equal("minimizing does nothing while hiding is suspended", notes.workspace.id, 2)
+    suspended = false
+
+    control.emit("window.minimize", notes, true)
+    equal("a minimized window is hidden",
+        notes.workspace.name, app_switcher.hidden_workspace(2))
+    equal("minimizing leaves other windows alone", terminal.workspace.id, 2)
+    equal("minimizing a background window keeps focus", control.active(), terminal)
+
+    control.emit("window.minimize", notes, true)
+    equal("minimizing a hidden window again keeps its way back",
+        notes.workspace.name, app_switcher.hidden_workspace(2))
+
+    control.emit("window.minimize", notes, false)
+    equal("unminimizing returns the window to its workspace", notes.workspace.id, 2)
+    equal("unminimizing focuses the window", control.active(), notes)
+
+    local moves = #control.dispatches
+    control.emit("window.minimize", terminal, false)
+    control.emit("window.minimize", nil, true)
+    control.emit("window.minimize", nil, false)
+    equal("unminimizing a visible window or a gone one does nothing",
+        #control.dispatches, moves)
+end
+
+do
+    local function env(values) return function(name) return values[name] end end
+    local path = minimize_bridge.path
+    equal("the bridge is named after the running Hyprland's commit",
+        path(env({ HYPRLAND_INSTANCE_SIGNATURE = "abc123_17_42", HOME = "/h" })),
+        "/h/.cache/hypr/minimize_bridge-abc123.so")
+    equal("the bridge follows XDG_CACHE_HOME",
+        path(env({ HYPRLAND_INSTANCE_SIGNATURE = "abc123_17_42", HOME = "/h", XDG_CACHE_HOME = "/c" })),
+        "/c/hypr/minimize_bridge-abc123.so")
+    check("no bridge outside a Hyprland session", path(env({ HOME = "/h" })) == nil)
+    check("no bridge for a malformed signature",
+        path(env({ HYPRLAND_INSTANCE_SIGNATURE = "../x_1", HOME = "/h" })) == nil)
+    check("no bridge without a home",
+        path(env({ HYPRLAND_INSTANCE_SIGNATURE = "abc123_17_42" })) == nil)
+
+    local loaded = {}
+    local hl = { plugin = { load = function(value) loaded[#loaded + 1] = value end } }
+    minimize_bridge.declare(hl, env({
+        HYPRLAND_INSTANCE_SIGNATURE = "abc123_17_42", HOME = "/nonexistent",
+    }))
+    equal("a plugin that was never built is not declared", #loaded, 0)
+end
+
+do
+    local supported = app_switcher.has_minimize_event
+    check("0.57 has the minimize event", supported("0.57.2"))
+    check("a tagged version has the minimize event", supported("v0.58.0"))
+    check("1.0 has the minimize event", supported("1.0.0"))
+    check("0.56 lacks the minimize event", not supported("0.56.1"))
+    check("a malformed version lacks the minimize event", not supported("git"))
+    check("a missing version lacks the minimize event", not supported(nil))
+end
+
+do
+    -- Raising a hidden window shows its special, where Hyprland first focuses
+    -- the window last used there and then the requested one. Only the requested
+    -- window may come back.
+    local ws = { id = 1, name = "1" }
+    local wanted = window("pair-wanted", "obsidian", ws, 1)
+    local last_used = window("pair-last-used", "tauri-explorer", ws, 0)
+    local hl, control = fake_runtime({
+        active = last_used, windows = { wanted, last_used }, workspace = ws,
+    })
+    app_switcher.new(hl, window_actions.new(hl))
+    control.emit("window.minimize", wanted, true)
+    control.emit("window.minimize", last_used, true)
+
+    control.set_active(last_used)
+    control.emit("window.active")
+    control.set_active(wanted)
+    control.emit("window.active")
+    control.run_timer(app_switcher.FOCUS_SETTLE_MS)
+    equal("raising a hidden window brings it back", wanted.workspace.id, 1)
+    equal("the other hidden window stays hidden",
+        last_used.workspace.name, app_switcher.hidden_workspace(1))
+    equal("the raised window ends up focused", control.active(), wanted)
+
+    control.set_active(last_used)
+    control.emit("window.active")
+    control.run_timer(app_switcher.FOCUS_SETTLE_MS)
+    equal("the other window can be raised later", last_used.workspace.id, 1)
+end
+
+do
+    -- A drop-down lives on a special workspace its scratchpad owns.
+    local special = { name = "special:dropdown" }
+    local dropdown = window("min-dropdown", "com.mitchellh.ghostty", special, 0)
+    local hl, control = fake_runtime({ active = dropdown, windows = { dropdown } })
+    app_switcher.new(hl, window_actions.new(hl))
+    control.emit("window.minimize", dropdown, true)
+    equal("a scratchpad cannot be minimized away", dropdown.workspace, special)
 end
 
 do

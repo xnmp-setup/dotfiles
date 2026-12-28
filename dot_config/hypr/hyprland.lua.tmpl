@@ -23,6 +23,7 @@ for _, module in ipairs({
     "untiled_mode",
     "float_memory",
     "floating_snap",
+    "minimize_bridge",
     "mission_control",
     "mission_overlay",
     "wezterm_launcher",
@@ -468,6 +469,9 @@ hl.on("hyprland.start", function()
     -- Draws F1's Mission Control (mission_overlay.lua).
     hl.exec_cmd("qs -c mission-control -n")
     hl.exec_cmd("vicinae server")
+    -- Builds the plugin minimize_bridge.lua loads, on the first start after a
+    -- Hyprland upgrade; a no-op without a compiler or the headers.
+    hl.exec_cmd("sh -c '\"$HOME\"/.config/hypr/build-minimize-bridge.sh'")
     -- A shader runs before native output cloning, so both laptop mirror outputs
     -- receive the same 3500K night tint. Desktops retain solar-time wlsunset.
     nightlight.start(hl, is_laptop)
@@ -612,11 +616,15 @@ local expose = require("mission_overlay").new(hl, {
 -- Quickshell calls back into this Lua state through the dispatch socket.
 _G.mission_overlay = expose
 
+-- Lets apps' own minimize buttons raise window.minimize, handled below.
+require("minimize_bridge").declare(hl)
 local app_switcher = app_switchers.new(hl, window_actions, {
     select_target = expose.select_target,
     overview_open = expose.is_active,
     dismiss_overview = expose.dismiss,
     dissolve_lone_groups = group_actions.dissolve_lone_groups,
+    -- Mission Control moves hidden windows itself while it is open.
+    suspended = expose.is_active,
 })
 
 -- GUI windows launched by a terminal become another tab in that terminal's
@@ -1051,11 +1059,9 @@ hl.bind("CTRL + Escape",        hl.dsp.window.close())
 hl.bind(mainMod .. " + Escape", hl.dsp.window.close())
 -- Hide the focused window to this workspace's hidden special workspace; F1
 -- (Mission Control) reveals it temporarily and sends it back unless chosen,
--- and its app-switcher key (F3/F4/F6/F7) also brings it back.
-local function hide_active_window()
-    if expose.is_active() then return end
-    app_switcher.hide_active()
-end
+-- and its app-switcher key (F3/F4/F6/F7) also brings it back. An app's own
+-- minimize button does the same (window.minimize in app_switcher.lua).
+local function hide_active_window() app_switcher.hide_active() end
 hl.bind(mainMod .. " + H", hide_active_window)
 -- Global so the dock can hide the focused app on a click of its icon:
 -- `hyprctl eval` runs in this config's Lua state (quickshell/dock/DockController.qml).
