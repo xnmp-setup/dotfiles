@@ -137,6 +137,73 @@ check("the grid has two rows and two columns",
     math.abs(out[1].y - out[2].y) <= 1 and out[3].y > out[1].y + out[1].h
     and math.abs(out[1].x - out[3].x) <= 1 and out[2].x > out[1].x + out[1].w)
 
+-- Five windows on an ultrawide with three overlapping on the right (the
+-- recorded Mission Control case). Pairwise pushing built a 3-tall tower on the
+-- right and shrank the left/centre windows into sparse islands (~50% covered).
+local right_stack = {
+    box(10, 45, 1580, 1360),
+    box(1200, 45, 1000, 1360),
+    box(1900, 60, 1500, 825),
+    box(1620, 45, 1800, 1150),
+    box(1900, 200, 1500, 1200),
+}
+local WIDE_BAR = box(10, 45, 3420, 1385)
+out = mission.arrange(right_stack, WIDE_BAR)
+check("left + centre + three stacked right windows fill most of the ultrawide",
+    coverage(out, WIDE_BAR) > 0.75)
+check("nothing overlaps or leaves the screen in the five-window shelf spread",
+    none_overlap(out) and all_inside(out, WIDE_BAR))
+check("left window stays leftmost and top-right stays above bottom-right",
+    cx(out[1]) < cx(out[2]) and cx(out[2]) < cx(out[3]) and cy(out[3]) < cy(out[5]))
+low, high = scales(out, right_stack)
+check("five-window shelf spread keeps sizes comparable", high <= low * mission.MAX_GROWTH + 0.01)
+check("and never past MAX_SCALE", high <= mission.MAX_SCALE + 0.01)
+
+-- Asymmetric pile: one window on the left, four stacked on the right.
+local asym = {
+    box(10, 45, 1690, 1360),
+    box(1720, 45, 1690, 1360),
+    box(1800, 80, 1400, 800),
+    box(1850, 250, 1400, 900),
+    box(1900, 400, 1400, 900),
+}
+out = mission.arrange(asym, WIDE_BAR)
+check("one left + four right stacked fills the screen instead of a 4-tall tower",
+    coverage(out, WIDE_BAR) > 0.75 and none_overlap(out) and all_inside(out, WIDE_BAR))
+
+-- Slightly offset maximised windows (missed by exact-centre grid_piles).
+local offset_max = {
+    box(10, 45, 3400, 1360),
+    box(15, 50, 3400, 1360),
+    box(20, 55, 3400, 1360),
+}
+out = mission.arrange(offset_max, WIDE_BAR)
+check("slightly offset maximised windows still fill the screen cleanly",
+    coverage(out, WIDE_BAR) > 0.70 and none_overlap(out) and all_inside(out, WIDE_BAR))
+
+-- Wide windows stacked vertically use rows/columns instead of a skinny centre column.
+local wide_stack = {
+    box(500, 45, 2400, 900),
+    box(500, 220, 2400, 900),
+    box(500, 400, 2400, 900),
+}
+out = mission.arrange(wide_stack, WIDE_BAR)
+check("three wide vertically-stacked windows fill most of the screen",
+    coverage(out, WIDE_BAR) > 0.70 and none_overlap(out) and all_inside(out, WIDE_BAR))
+
+-- Portrait monitor: row shelves pack tall displays symmetrically.
+local PORTRAIT = box(10, 45, 1420, 2515)
+local tall_stack = {
+    box(10, 45, 1400, 1100),
+    box(10, 900, 1400, 1100),
+    box(10, 1400, 1400, 1100),
+    box(80, 1500, 1200, 900),
+    box(120, 1650, 1100, 850),
+}
+out = mission.arrange(tall_stack, PORTRAIT)
+check("portrait display packs stacked windows cleanly",
+    coverage(out, PORTRAIT) > 0.65 and none_overlap(out) and all_inside(out, PORTRAIT))
+
 --------------------------------------------------------------------------------
 -- Adapter
 --------------------------------------------------------------------------------
