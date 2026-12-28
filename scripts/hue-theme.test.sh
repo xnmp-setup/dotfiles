@@ -58,23 +58,24 @@ fi
 [[ "$(XDG_STATE_HOME=/x hue_colour_file)" == "/x/hue-lighting/colour" ]] \
   || fail "colour file ignores XDG_STATE_HOME"
 
-# Stub hue binary tests: exit 0, 3, 4, and 5.
+# Stub hue binary tests: dark ok, light off, absent (3), and auth (5).
 stub="$test_root/hue-stub"
 cat >"$stub" <<'STUB'
 #!/usr/bin/env bash
 case "${STUB_MODE:-ok}" in
   ok)
-    [[ "$1" == "theme" && "$2" == "a7c080" && "$3" == "--mode" && "$4" == "${EXPECT_MODE:-dark}" ]] || { echo "bad args: $*" >&2; exit 9; }
+    [[ "$1" == "theme" && "$2" == "a7c080" && "$3" == "--mode" && "$4" == "dark" ]] || { echo "bad args: $*" >&2; exit 9; }
+    echo "Hue Play 1, Hue Play 2"
+    exit 0
+    ;;
+  light)
+    [[ "$1" == "theme" && "$2" == "--mode" && "$3" == "light" ]] || { echo "bad args: $*" >&2; exit 9; }
     echo "Hue Play 1, Hue Play 2"
     exit 0
     ;;
   absent)
     echo "hue: no Hue light bars found on bridge" >&2
     exit 3
-    ;;
-  off)
-    echo "hue: Hue light bars are off" >&2
-    exit 4
     ;;
   auth)
     echo "hue: Hue Bridge rejected credentials (HTTP 403)" >&2
@@ -84,14 +85,14 @@ esac
 STUB
 chmod +x "$stub"
 
-HUE_BIN="$stub" STUB_MODE=ok hue_apply_theme_colour "a7c080" || fail "ok apply failed: $hue_theme_error"
+HUE_BIN="$stub" STUB_MODE=ok hue_apply_theme_colour "a7c080" dark || fail "ok apply failed: $hue_theme_error"
 [[ "$hue_theme_targets" == "Hue Play 1, Hue Play 2" ]] || fail "targets: $hue_theme_targets"
+
+HUE_BIN="$stub" STUB_MODE=light hue_apply_theme_colour "" light || fail "light apply failed: $hue_theme_error"
+[[ "$hue_theme_targets" == "Hue Play 1, Hue Play 2" ]] || fail "light targets: $hue_theme_targets"
 
 rc=0; HUE_BIN="$stub" STUB_MODE=absent hue_apply_theme_colour "a7c080" || rc=$?
 [[ "$rc" -eq 3 ]] || fail "absent exit: $rc"
-
-rc=0; HUE_BIN="$stub" STUB_MODE=off hue_apply_theme_colour "a7c080" || rc=$?
-[[ "$rc" -eq 4 ]] || fail "off exit: $rc"
 
 rc=0; HUE_BIN="$stub" STUB_MODE=auth hue_apply_theme_colour "a7c080" || rc=$?
 [[ "$rc" -eq 5 ]] || fail "auth exit: $rc"

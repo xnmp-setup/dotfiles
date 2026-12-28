@@ -31,7 +31,6 @@ VERSION = "0.1.0"
 EXIT_ERROR = 1
 EXIT_UNCONFIGURED = 2
 EXIT_UNREACHABLE = 3
-EXIT_ALL_OFF = 4
 EXIT_AUTH = 5
 
 DISCOVERY_URL = "https://discovery.meethue.com/"
@@ -196,7 +195,6 @@ def clamp_xy_to_gamut(
 
 THEME_SATURATION_EXPONENT = 3.0
 THEME_BRIGHTNESS_DARK = 25.0
-THEME_BRIGHTNESS_LIGHT = 25.0
 
 
 def saturate_for_led(
@@ -892,45 +890,47 @@ def action_theme(
     client: HueClient,
     cfg: dict[str, Any],
     *,
-    hex_color: str,
+    hex_color: str | None = None,
     mode: str = "dark",
     brightness: float | None = None,
     keep_brightness: bool = False,
     raw_color: bool = False,
     transition_ms: int = 400,
-    turn_on: bool = False,
 ) -> dict[str, Any]:
-    """Apply a theme hex colour to Hue Play light bars (or cfg['theme_targets']).
+    """Apply a theme to Hue Play light bars (or cfg['theme_targets']).
 
-    Deepens pastel UI accents via `saturate_for_led` (unless raw_color=True),
-    sets brightness to 25% by default (overridable via config or
-    --brightness/--keep-brightness), and leaves lights that are powered off
-    untouched unless turn_on=True. Raises HueError with EXIT_UNREACHABLE (3)
-    when unconfigured/unreachable or no light bars exist, and EXIT_ALL_OFF (4)
-    when light bars exist but all are turned off.
+    In light mode, turns matching light bars off. In dark mode, powers them on
+    with the theme accent deepened via `saturate_for_led` (unless raw_color)
+    at 25% brightness by default (overridable via config or
+    --brightness/--keep-brightness). Raises HueError with EXIT_UNREACHABLE (3)
+    when unconfigured/unreachable or no light bars exist.
     """
-    r, g, b = parse_hex_rgb(hex_color)
-    norm = f"{r:02x}{g:02x}{b:02x}"
-    led_r, led_g, led_b = (r, g, b) if raw_color else saturate_for_led(r, g, b)
-
+    norm: str | None = None
+    led_r = led_g = led_b = 0
     target_brightness: float | None = None
-    if not keep_brightness:
-        if brightness is not None:
-            target_brightness = float(brightness)
-        else:
-            mode_key = f"theme_brightness_{mode}"
-            if mode_key in cfg:
-                val = cfg[mode_key]
-                target_brightness = None if val is None else float(val)
-            elif "theme_brightness" in cfg:
-                val = cfg["theme_brightness"]
-                target_brightness = None if val is None else float(val)
+
+    if mode != "light":
+        if not hex_color:
+            raise HueError("hex_color is required for dark mode")
+        r, g, b = parse_hex_rgb(hex_color)
+        norm = f"{r:02x}{g:02x}{b:02x}"
+        led_r, led_g, led_b = (r, g, b) if raw_color else saturate_for_led(r, g, b)
+
+        if not keep_brightness:
+            if brightness is not None:
+                target_brightness = float(brightness)
             else:
-                target_brightness = (
-                    THEME_BRIGHTNESS_LIGHT if mode == "light" else THEME_BRIGHTNESS_DARK
-                )
-        if target_brightness is not None and not (0.0 <= target_brightness <= 100.0):
-            raise HueError(f"brightness must be 0..100, got {target_brightness}")
+                mode_key = f"theme_brightness_{mode}"
+                if mode_key in cfg:
+                    val = cfg[mode_key]
+                    target_brightness = None if val is None else float(val)
+                elif "theme_brightness" in cfg:
+                    val = cfg["theme_brightness"]
+                    target_brightness = None if val is None else float(val)
+                else:
+                    target_brightness = THEME_BRIGHTNESS_DARK
+            if target_brightness is not None and not (0.0 <= target_brightness <= 100.0):
+                raise HueError(f"brightness must be 0..100, got {target_brightness}")
 
     if not client.base_url or not client.app_key:
         raise HueError("Hue Bridge is not configured", EXIT_UNREACHABLE)
@@ -952,36 +952,41 @@ def action_theme(
         raise HueError("no Hue light bars found on bridge", EXIT_UNREACHABLE)
 
     updated: list[dict[str, Any]] = []
-    skipped_off: list[str] = []
     for lt in matched:
         name = (lt.get("metadata") or {}).get("name", lt["id"])
         is_on = bool((lt.get("on") or {}).get("on", False))
-        if not is_on and not turn_on:
-            skipped_off.append(name)
+        if mode == "light":
+            if is_on:
+                payload: dict[str, Any] = {"on": {"on": False}}
+                if transition_ms >= 0:
+                    payload["dynamics"] = {"duration": int(transition_ms)}
+                client.put_resource("light", lt["id"], payload)
+            updated.append({"id": lt["id"], "name": name, "on": False})
             continue
+
         gamut = (lt.get("color") or {}).get("gamut")
         x, y = rgb_to_xy(led_r, led_g, led_b, gamut)
-        payload: dict[str, Any] = {
+        payload = {
+            "on": {"on": True},
             "color": {"xy": {"x": x, "y": y}},
         }
         if target_brightness is not None:
             payload["dimming"] = {"brightness": round(target_brightness, 2)}
         if transition_ms >= 0:
             payload["dynamics"] = {"duration": int(transition_ms)}
-        if turn_on and not is_on:
-            payload["on"] = {"on": True}
         client.put_resource("light", lt["id"], payload)
-        updated.append({"id": lt["id"], "name": name, "xy": {"x": x, "y": y}})
+        updated.append({"id": lt["id"], "name": name, "on": True, "xy": {"x": x, "y": y}})
 
-    if not updated:
-        raise HueError("Hue light bars are off", EXIT_ALL_OFF)
+    if mode == "light":
+        return {"mode": "light", "on": False, "updated": updated}
 
     return {
+        "mode": mode,
+        "on": True,
         "hex": f"#{norm}",
         "led_hex": f"#{led_r:02x}{led_g:02x}{led_b:02x}",
         "brightness": target_brightness,
         "updated": updated,
-        "skipped_off": skipped_off,
     }
 
 
@@ -1499,7 +1504,6 @@ def cmd_theme(args: argparse.Namespace) -> int:
         keep_brightness=args.keep_brightness,
         raw_color=args.raw,
         transition_ms=args.transition,
-        turn_on=args.turn_on,
     )
     _emit(
         data,
@@ -1616,15 +1620,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("--dynamic", action="store_true", help="Play dynamic palette if supported")
     p_sc.set_defaults(func=cmd_scene)
 
-    p_th = sub.add_parser("theme", parents=[common], help="Apply a theme hex colour to Hue Play light bars")
-    p_th.add_argument("hex_color", help="RGB hex colour (RRGGBB or #RRGGBB)")
-    p_th.add_argument("--mode", choices=["dark", "light"], default="dark", help="Theme mode for optional config brightness overrides (default: 25%%)")
+    p_th = sub.add_parser("theme", parents=[common], help="Apply a theme to Hue Play light bars (off for light mode, accent for dark)")
+    p_th.add_argument("hex_color", nargs="?", help="RGB hex colour (RRGGBB or #RRGGBB; optional in light mode)")
+    p_th.add_argument("--mode", choices=["dark", "light"], default="dark", help="Theme mode: dark sets colour (25%% default), light turns bars off")
     p_th.add_argument("-b", "--brightness", type=float, help="Override brightness (0-100)")
     p_th.add_argument("--keep-brightness", action="store_true", help="Preserve current light brightness")
     p_th.add_argument("--raw", action="store_true", help="Skip LED pastel saturation boost")
     p_th.add_argument("-t", "--transition", type=int, default=400, help="Transition duration in ms (default: 400)")
     p_th.add_argument("--timeout", type=float, default=2.5, help="Bridge request timeout in seconds (default: 2.5)")
-    p_th.add_argument("--turn-on", action="store_true", help="Also power on light bars that are currently off")
     p_th.set_defaults(func=cmd_theme)
 
     p_fl = sub.add_parser("flash", parents=[common], help="Flash/breathe light(s) as a visual signal")

@@ -356,28 +356,35 @@ g560_section() {
 }
 
 # --- Philips Hue light bars ---
-# Hue Play light bars follow the theme accent over the local Hue Bridge CLIP
-# API v2 (~/.local/bin/hue, lib/hue-theme.sh). Because the bridge is reached
-# over LAN HTTPS, the same path works on Linux, Windows (WSL), and macOS.
-# Unpaired machines, away-from-home networks, and bridges without light bars
-# exit 3 and stay quiet; light bars that are turned off exit 4 and stay off.
+# Hue Play light bars follow dark themes' accent over the local Hue Bridge CLIP
+# API v2 (~/.local/bin/hue, lib/hue-theme.sh), and turn off on light themes.
+# Because the bridge is reached over LAN HTTPS, the same path works on Linux,
+# Windows (WSL), and macOS. Unpaired machines, away-from-home networks, and
+# bridges without light bars exit 3 and stay quiet.
 hue_section() {
   local hue_status=0
   if ! hue_theme_bin >/dev/null 2>&1; then
     return 0
   fi
-  if ! hue_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(hue_colour_file)"; then
-    skipped+=("Hue light bars ($hue_theme_error)")
-    return 0
+  if [[ "$theme_mode" == light ]]; then
+    hue_apply_theme_colour "" light || hue_status=$?
+  else
+    if ! hue_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(hue_colour_file)"; then
+      skipped+=("Hue light bars ($hue_theme_error)")
+      return 0
+    fi
+    hue_apply_theme_colour "$(<"$(hue_colour_file)")" "$theme_mode" || hue_status=$?
   fi
-  hue_apply_theme_colour "$(<"$(hue_colour_file)")" "$theme_mode" || hue_status=$?
   case "$hue_status" in
     0)
-      echo "  ✓ Hue light bars → #$(<"$(hue_colour_file)") ($hue_theme_targets)"
+      if [[ "$theme_mode" == light ]]; then
+        echo "  ✓ Hue light bars → off ($hue_theme_targets)"
+      else
+        echo "  ✓ Hue light bars → #$(<"$(hue_colour_file)") ($hue_theme_targets)"
+      fi
       ((changed++))
       ;;
     3) ;;
-    4) skipped+=("Hue light bars (off)") ;;
     *) skipped+=("Hue light bars ($hue_theme_error)") ;;
   esac
 }

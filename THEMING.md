@@ -79,14 +79,15 @@ all three LED channels brightly, making the wall glow pale and glaring.
   `catppuccin-lavender`) keep a soft tint, and pastels (`33–60%` S) become rich
   matching LED colours (`70–93%` S; Blood Rose `#e583b5` → `#e52b8a` on Hue,
   `#780427` on G560).
-- Hue brightness defaults to **25%** (overridable via `theme_brightness`,
-  `theme_brightness_dark`, or `theme_brightness_light` in
+- On **light themes**, `hue theme --mode light` turns the Hue Play light bars
+  **off**. On **dark themes**, `hue theme --mode dark` powers them on at **25%**
+  brightness (overridable via `theme_brightness` / `theme_brightness_dark` in
   `~/.config/hue/config.json`, or `--brightness` / `--keep-brightness`).
 - Only Hue Play light bars (`metadata.archetype == "hue_play"`, overridable via
-  `theme_targets` in `~/.config/hue/config.json`) are updated, and bars that
-  are powered off stay off. Because the bridge is reached over LAN HTTPS, the
-  same path runs on Linux, Windows (WSL / Raycast), and macOS; unpaired
-  machines or unreachable bridges stay silent.
+  `theme_targets` in `~/.config/hue/config.json`) are updated. Because the
+  bridge is reached over LAN HTTPS, the same path runs on Linux, Windows
+  (WSL / Raycast), and macOS; unpaired machines or unreachable bridges stay
+  silent.
 
 ## Translucency
 

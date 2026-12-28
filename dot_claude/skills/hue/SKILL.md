@@ -55,8 +55,8 @@ hue scene "Relax" [--room "Office"] [--brightness 50] [--duration 1000]
 hue flash [target]                             # Breathe alert
 hue flash [target] --color green --duration 3000
 
-# Apply a theme accent hex to powered-on Hue Play light bars (used by set-theme)
-hue theme "#a7c080" [--transition 400] [--turn-on]
+# Apply a theme to Hue Play light bars (used by set-theme; light mode turns bars off)
+hue theme "#a7c080" [--mode dark|light] [--brightness 25] [--transition 400]
 ```
 
 ## Target Resolution

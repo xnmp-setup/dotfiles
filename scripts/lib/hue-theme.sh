@@ -1,11 +1,8 @@
 # Philips Hue Play light bar theming from a theme palette.
 #
-# The light bars follow the theme's --accent colour. Unlike Logitech G560
-# (which takes raw linear-PWM RGB bytes), Hue CLIP API v2 separates
-# chromaticity (CIE xy) from brightness, so we store and pass the palette's
-# normalised --accent hex directly; `~/.local/bin/hue theme` handles sRGB ->
-# linear -> CIE xy conversion with Gamut C clamping while keeping each bar's
-# current brightness and leaving turned-off bars off.
+# On dark themes, the light bars power on with the theme's --accent colour
+# (deepened via s' = 1 - (1 - s)^3 in `~/.local/bin/hue theme`, at 25% default
+# brightness). On light themes, `hue theme --mode light` turns the bars off.
 #
 # Because the Hue Bridge is reached over local-network HTTPS, the same path
 # works identically on Linux (NixOS, Arch), Windows (via WSL, including
@@ -74,29 +71,36 @@ hue_write_theme_colour() {
   fi
 }
 
-# Push an RRGGBB colour to any powered-on Hue Play light bars via `hue theme`.
-#   hue_apply_theme_colour <RRGGBB> [dark|light]
+# Apply a theme to Hue Play light bars via `hue theme`:
+#   hue_apply_theme_colour <RRGGBB|""> [dark|light]
+# Light mode turns matching light bars off (colour may be empty); dark mode
+# powers them on with the deepened accent colour.
 # Exit status mirrors `hue theme`:
 #   0 = updated one or more light bars (hue_theme_targets holds their names)
 #   3 = not installed, unpaired, bridge unreachable, or no light bars exist
-#   4 = light bars exist, all currently off (left off)
 #   other = failure described in hue_theme_error
 hue_apply_theme_colour() {
-  local colour="$1" mode="${2:-dark}" bin output rc=0
+  local colour="${1:-}" mode="${2:-dark}" bin output rc=0
 
   hue_theme_error=""
   hue_theme_targets=""
-  if ! [[ "$colour" =~ ^#?[[:xdigit:]]{6}$ ]]; then
-    hue_theme_error="invalid colour: $colour"
-    return 1
-  fi
   case "$mode" in
-    dark|light) ;;
+    dark)
+      if ! [[ "$colour" =~ ^#?[[:xdigit:]]{6}$ ]]; then
+        hue_theme_error="invalid colour: $colour"
+        return 1
+      fi
+      ;;
+    light) ;;
     *) hue_theme_error="invalid theme mode: $mode"; return 1 ;;
   esac
   bin=$(hue_theme_bin) || return 3
 
-  output=$("$bin" theme "${colour#\#}" --mode "$mode" --timeout "${HUE_THEME_TIMEOUT:-2.5}" 2>&1) || rc=$?
+  if [[ "$mode" == light ]]; then
+    output=$("$bin" theme --mode light --timeout "${HUE_THEME_TIMEOUT:-2.5}" 2>&1) || rc=$?
+  else
+    output=$("$bin" theme "${colour#\#}" --mode "$mode" --timeout "${HUE_THEME_TIMEOUT:-2.5}" 2>&1) || rc=$?
+  fi
   output=${output//$'\r'/}
   if (( rc == 0 )); then
     hue_theme_targets=${output##*$'\n'}

@@ -240,30 +240,22 @@ try:
 
         # --- 2b. `hue theme` light bar theming contract ---
         # Play bar is currently OFF (toggled off above); Desk Lamp is ON (not a light bar).
-        # `hue theme` must NOT turn on off light bars and must exit 4.
-        STATE["puts"].clear()
-        res = run_cli("theme", "a7c080", check=False)
-        assert res.returncode == 4, (res.returncode, res.stdout, res.stderr)
-        assert STATE["puts"] == [], STATE["puts"]
-
-        # Turn Play bar on -> `hue theme` updates ONLY the Play bar (not Desk Lamp),
-        # applies default brightness (25%), and does not send `on`.
-        STATE["lights"][0]["on"]["on"] = True
+        # Dark mode turns Play bar ON with deepened Blood Rose colour at 25% brightness,
+        # and does not touch Desk Lamp.
         STATE["puts"].clear()
         res = run_cli("theme", "#e583b5", "--mode", "dark", "--json")
         th = json.loads(res.stdout)
         assert [u["id"] for u in th["updated"]] == ["light-play-1"], th
         assert th["brightness"] == 25.0, th
+        assert th["on"] is True
         assert len(STATE["puts"]) == 1
         put_path, put_body = STATE["puts"][0]
         assert put_path == "/clip/v2/resource/light/light-play-1"
-        assert "color" in put_body and "on" not in put_body
+        assert put_body["on"] == {"on": True}
+        assert "color" in put_body
         assert put_body["dimming"] == {"brightness": 25.0}
 
-        # Light mode also defaults to 25%; --keep-brightness omits dimming
-        STATE["puts"].clear()
-        res = run_cli("theme", "#8839ef", "--mode", "light", "--json")
-        assert STATE["puts"][0][1]["dimming"] == {"brightness": 25.0}
+        # --keep-brightness omits dimming
         STATE["puts"].clear()
         res = run_cli("theme", "#8839ef", "--keep-brightness", "--json")
         assert "dimming" not in STATE["puts"][0][1]
@@ -272,16 +264,29 @@ try:
         res = run_cli("theme", "cba6f7")
         assert res.stdout.strip() == "Hue play 1", res.stdout
 
-        # --turn-on powers on an off light bar
-        STATE["lights"][0]["on"]["on"] = False
+        # Light mode turns powered-on Play bar OFF (without needing hex_color),
+        # and does not touch Desk Lamp.
+        STATE["lights"][0]["on"]["on"] = True
         STATE["puts"].clear()
-        res = run_cli("theme", "88c0d0", "--turn-on", "--json")
-        assert STATE["puts"][0][1].get("on") == {"on": True}
+        res = run_cli("theme", "--mode", "light", "--json")
+        th = json.loads(res.stdout)
+        assert th["on"] is False
+        assert len(STATE["puts"]) == 1
+        assert STATE["puts"][0][0] == "/clip/v2/resource/light/light-play-1"
+        assert STATE["puts"][0][1]["on"] == {"on": False}
+
+        # Light mode when Play bar is already OFF is a clean exit 0 with no PUT.
+        STATE["puts"].clear()
+        res = run_cli("theme", "--mode", "light")
+        assert res.stdout.strip() == "Hue play 1", res.stdout
+        assert STATE["puts"] == [], STATE["puts"]
 
         # When bridge has NO light bars at all, `hue theme` exits 3 (quiet skip)
         saved_lights = list(STATE["lights"])
         STATE["lights"] = [saved_lights[1]]  # only Desk Lamp (table_shade)
         res = run_cli("theme", "a7c080", check=False)
+        assert res.returncode == 3, (res.returncode, res.stdout, res.stderr)
+        res = run_cli("theme", "--mode", "light", check=False)
         assert res.returncode == 3, (res.returncode, res.stdout, res.stderr)
         STATE["lights"] = saved_lights
 
