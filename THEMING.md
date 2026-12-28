@@ -143,3 +143,10 @@ all three LED channels brightly, making the wall glow pale and glaring.
   `background_opacity = 0.85` (matching WezTerm light themes),
   `cleartype_gamma = 1.4`, and `cleartype_contrast = 1.0`. `set-theme` leaves
   `[win32]` settings alone.
+- 256-colour palette in Rex on Windows (`scripts/rex-windows/config.ini`):
+  `use_extended_light_theme_palette = false`. By default Rex derives colours
+  16-255 from the theme, running the greys from background to foreground, so
+  light themes invert them. Programs that pick a near-white grey get a dark
+  one: `agy` puts inline code on colour 254, which came out `#585b73` instead
+  of `#e4e4e4` on Catppuccin Latte. Dark themes keep Rex's default, since
+  their greys already run dark to light.

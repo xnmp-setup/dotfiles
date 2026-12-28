@@ -16,6 +16,10 @@ alias cat="$BAT --plain --tabs 0 --style=grid"
 # --- Editor ---
 export EDITOR='micro'
 export VISUAL='micro'
+# micro 2.0.13 rounds theme colours to the 256-colour palette unless told not
+# to, even when the terminal advertises full colour. Unset elsewhere, so other
+# terminals keep that fallback.
+[[ "$COLORTERM" == (truecolor|24bit) ]] && export MICRO_TRUECOLOR=1
 
 # OpenClaw Completion
 [[ -f ~/.openclaw/completions/openclaw.zsh ]] && source ~/.openclaw/completions/openclaw.zsh
