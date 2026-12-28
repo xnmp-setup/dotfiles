@@ -14,3 +14,24 @@ scripts/**
 .config/quickshell/mission-control/tests
 .config/quickshell/mission-control/tests/**
 THEMING.md
+{{- $isWSL := ne (env "WSL_DISTRO_NAME") "" -}}
+{{- if and (not $isWSL) (eq .chezmoi.os "linux") -}}
+{{-   if hasKey .chezmoi "kernel" -}}
+{{-     if hasKey .chezmoi.kernel "osrelease" -}}
+{{-       $isWSL = contains "microsoft" (lower .chezmoi.kernel.osrelease) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end }}
+{{- if or (ne .chezmoi.os "linux") $isWSL }}
+# Hyprland only runs on native Linux desktops (not macOS or WSL). Skipping it
+# also keeps set-theme from mutating unused hyprpaper/hyprlock configs here.
+.config/hypr
+.config/hypr/**
+{{- end }}
+{{- if or $isWSL (and (ne .chezmoi.os "linux") (not (lookPath "rex-rune"))) }}
+# On WSL, Rex runs on Windows (configured via run_after_sync-windows-rex.sh);
+# skip Linux Rex Rune configs here and on non-Linux hosts without rex-rune so
+# set-theme does not mutate an unused workspace.json.
+.config/rex-rune
+.config/rex-rune/**
+{{- end }}
