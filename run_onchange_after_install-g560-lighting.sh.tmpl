@@ -12,10 +12,14 @@
 {{ end }}
 set -eu
 
-# Needs udev + systemd (absent on macOS and systemd-less WSL). NixOS manages
-# /etc/udev from the system config; there, copy 70-g560-lighting.rules into
-# services.udev.extraRules instead.
+# Needs udev + systemd on native Linux (absent on macOS and WSL, even when
+# systemd is enabled in WSL). NixOS manages /etc/udev from the system config;
+# there, copy 70-g560-lighting.rules into services.udev.extraRules instead.
 [ "$(uname -s)" = Linux ] || exit 0
+[ -z "${WSL_DISTRO_NAME:-}" ] || exit 0
+case "$(cat /proc/sys/kernel/osrelease 2>/dev/null)" in
+  *[Mm]icrosoft*) exit 0 ;;
+esac
 command -v systemctl >/dev/null 2>&1 || exit 0
 [ -d /etc/udev/rules.d ] || exit 0
 [ -e /etc/NIXOS ] && exit 0
