@@ -21,25 +21,28 @@
 --      free space around it, aspect kept, up to MAX_GROWTH times the fitted
 --      scale so sizes stay comparable. The spread is kept only when it lets
 --      windows grow; otherwise they stay compact about their centre.
+--   4. Spatial shelves: when pairwise pushing still traps windows into a
+--      cramped stack (e.g. three windows piled on one side of an ultrawide
+--      while the rest sits sparse), partition the centre-ordered windows into
+--      balanced columns or rows and water-fill shorter shelves into leftover
+--      space, keeping every shelf within MAX_GROWTH of the base scale. Shelves
+--      replace the natural spread only when they buy clearly more coverage, or
+--      when separation gave up with windows still overlapping.
 -- Windows piled on one centre carry no order to keep; they are laid out as a
 -- grid first, shaped for the screen.
---
--- Large windows that overlap a lot defeat this: pushed apart they form a
--- cluster shaped nothing like the screen, which then shrinks to a clump in the
--- middle. So the windows are also packed into rows (GNOME Shell's overview
--- strategy), which keeps only the rough top-to-bottom and left-to-right order,
--- and the rows win when they cover clearly more of the screen.
 
 local M = {}
 
 M.SPACING = 24        -- logical px between spread windows, before scaling
 M.MAX_SCALE = 0.85    -- never larger than this, so F1 always visibly zooms out
-M.NATURAL_LIMIT = 15  -- more windows than this go straight to rows: see arrange
+M.NATURAL_LIMIT = 15  -- more windows than this go straight to shelves: see arrange
 M.MAX_GROWTH = 1.5    -- filling gaps grows a window at most this much past the fit
 local MAX_PASSES = 200
 local GROW_STEP = 0.02
 local SPREAD_GAIN = 1.05  -- spreading must buy this much more covered area
-local ROWS_GAIN = 1.2     -- and rows this much more, as they keep less of the layout
+local SHELF_GAIN = 1.10   -- shelf packing must beat the natural spread by this much
+local SHELF_TIE = 1.02    -- within this ratio, prefer less window movement
+local MAX_EXHAUSTIVE = 10 -- exact contiguous partitions up to this many windows
 
 local function overlap(a, b, spacing)
     local px = math.min(a.x + a.w, b.x + b.w) - math.max(a.x, b.x) + spacing
@@ -203,7 +206,6 @@ end
 
 -- Where a growing box may sit relative to its current one: centred, against
 -- an edge, or in a corner. The current box always stays inside the grown one.
-local CENTRED = { { 0.5, 0.5 } }
 local ANCHORS = {
     { 0.5, 0.5 }, { 0, 0.5 }, { 1, 0.5 }, { 0.5, 0 }, { 0.5, 1 },
     { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 },
@@ -211,7 +213,7 @@ local ANCHORS = {
 
 --- Round-robin, each window grows a step while it stays inside the area,
 --- clear of the others and no wider than `cap` times its real width.
-local function fill_gaps(placed, originals, area, spacing, cap, anchors)
+local function fill_gaps(placed, originals, area, spacing, cap)
     local grew = true
     while grew do
         grew = false
@@ -219,7 +221,7 @@ local function fill_gaps(placed, originals, area, spacing, cap, anchors)
             local w = math.min(r.w * (1 + GROW_STEP), originals[k].w * cap)
             if w > r.w + 0.5 then
                 local h = r.h * w / r.w
-                for _, anchor in ipairs(anchors or ANCHORS) do
+                for _, anchor in ipairs(ANCHORS) do
                     local candidate = {
                         x = r.x - (w - r.w) * anchor[1], y = r.y - (h - r.h) * anchor[2], w = w, h = h,
                     }
@@ -234,94 +236,217 @@ local function fill_gaps(placed, originals, area, spacing, cap, anchors)
     end
 end
 
---- Split `order` into rows of consecutive windows, for every row count, so the
---- widest row is as narrow as possible. Returns rows[count] = { {i, ...}, ... }.
-local function partitions(rects, order)
-    local n = #order
-    local before = { [0] = 0 }
-    for i = 1, n do before[i] = before[i - 1] + rects[order[i]].w end
+--- Water-fill per-shelf scales from the uniform base scale `s0` up into any
+--- leftover primary span `p_avail`, bounded by each shelf's secondary headroom,
+--- `M.MAX_SCALE`, and `s0 * M.MAX_GROWTH`.
+local function waterfill_shelves(primary, sec_sum, counts, p_avail, s_avail, spacing)
+    local k = #primary
+    local sum_p, max_s_raw = 0, 0
+    for i = 1, k do
+        sum_p = sum_p + primary[i]
+        max_s_raw = math.max(max_s_raw, sec_sum[i] + (counts[i] - 1) * spacing)
+    end
+    local base_p = sum_p + (k - 1) * spacing
+    if base_p <= 0 or max_s_raw <= 0 then return nil, 0 end
 
-    local widest, cut = { [0] = { [0] = 0 } }, {}
-    for count = 1, n do
-        widest[count], cut[count] = {}, {}
-        for last = count, n do
-            for split = count - 1, last - 1 do
-                local previous = widest[count - 1][split]
-                local candidate = previous and math.max(previous, before[last] - before[split])
-                if candidate and (not widest[count][last] or candidate < widest[count][last]) then
-                    widest[count][last], cut[count][last] = candidate, split
-                end
+    local s0 = math.min(M.MAX_SCALE, p_avail / base_p, s_avail / max_s_raw)
+    if s0 <= 0 then return nil, 0 end
+
+    local gap = spacing * s0
+    local net_p = p_avail - (k - 1) * gap
+    local scales, ceiling = {}, {}
+    for i = 1, k do
+        scales[i] = s0
+        local avail_s = s_avail - (counts[i] - 1) * gap
+        ceiling[i] = math.max(s0, math.min(M.MAX_SCALE, s0 * M.MAX_GROWTH, avail_s / sec_sum[i]))
+    end
+
+    for _ = 1, k do
+        local used, active_p = 0, 0
+        for i = 1, k do
+            used = used + scales[i] * primary[i]
+            if scales[i] < ceiling[i] - 1e-9 then active_p = active_p + primary[i] end
+        end
+        local rem = net_p - used
+        if rem <= 1e-6 or active_p <= 0 then break end
+        local delta = rem / active_p
+        for i = 1, k do
+            if scales[i] < ceiling[i] - 1e-9 then
+                delta = math.min(delta, ceiling[i] - scales[i])
             end
         end
+        if delta <= 1e-9 then break end
+        for i = 1, k do
+            if scales[i] < ceiling[i] - 1e-9 then scales[i] = scales[i] + delta end
+        end
     end
 
-    local out = {}
-    for count = 1, n do
-        local rows, last = {}, n
-        for row = count, 1, -1 do
-            local split = cut[row][last]
-            rows[row] = {}
-            for i = split + 1, last do table.insert(rows[row], order[i]) end
-            last = split
-        end
-        out[count] = rows
+    -- Guard against floating-point overshoot past `net_p`.
+    local used = 0
+    for i = 1, k do used = used + scales[i] * primary[i] end
+    if used > net_p and used > 0 then
+        local fix = net_p / used
+        for i = 1, k do scales[i] = scales[i] * fix end
     end
-    return out
+    return scales, gap
 end
 
---- Pack windows into rows at one common scale, choosing the row count that
---- shows them largest. Spare room is shared out evenly between and around them.
---- Returns the placement and its scale, or nil if `area` cannot hold the gaps.
-local function pack_rows(rects, area, spacing)
-    -- Coarse bands, so windows at about the same height go left to right.
-    local band = area.h / 8
-    local order = {}
-    for i = 1, #rects do order[i] = i end
-    local function centre_x(i) return rects[i].x + rects[i].w / 2 end
-    local function band_of(i) return math.floor((rects[i].y + rects[i].h / 2) / band) end
-    local function by_x(a, b)
-        if centre_x(a) ~= centre_x(b) then return centre_x(a) < centre_x(b) end
-        return a < b
+--- Partition `rects` ordered along `axis` ("x" = columns, "y" = rows) into
+--- contiguous shelves, preserving order both across shelves and within each
+--- shelf, and water-filling shorter shelves into leftover space.
+local function pack_shelves(rects, area, spacing, axis)
+    local n = #rects
+    local p_pos, p_len, s_pos, s_len
+    if axis == "x" then
+        p_pos, p_len, s_pos, s_len = "x", "w", "y", "h"
+    else
+        p_pos, p_len, s_pos, s_len = "y", "h", "x", "w"
     end
+
+    local order = {}
+    for i = 1, n do order[i] = i end
     table.sort(order, function(a, b)
-        if band_of(a) ~= band_of(b) then return band_of(a) < band_of(b) end
-        return by_x(a, b)
+        local ca = rects[a][p_pos] + rects[a][p_len] / 2
+        local cb = rects[b][p_pos] + rects[b][p_len] / 2
+        if math.abs(ca - cb) > 1 then return ca < cb end
+        local sa = rects[a][s_pos] + rects[a][s_len] / 2
+        local sb = rects[b][s_pos] + rects[b][s_len] / 2
+        if math.abs(sa - sb) > 1 then return sa < sb end
+        return a < b
     end)
 
-    local best, scale
-    for count, rows in ipairs(partitions(rects, order)) do
-        local tall, fits = 0, M.MAX_SCALE
-        for _, row in ipairs(rows) do
-            row.w, row.h = 0, 0
-            for _, i in ipairs(row) do
-                row.w, row.h = row.w + rects[i].w, math.max(row.h, rects[i].h)
-            end
-            tall = tall + row.h
-            fits = math.min(fits, (area.w - (#row - 1) * spacing) / row.w)
-        end
-        fits = math.min(fits, (area.h - (count - 1) * spacing) / tall)
-        if fits > 0 and (not scale or fits > scale) then
-            best, scale = { rows = rows, tall = tall }, fits
-        end
-    end
-    if not best then return nil end
+    local best_placed, best_area, best_gap = nil, -1, 0
+    local primary, sec_sum, counts = {}, {}, {}
 
-    local placed = {}
-    local count = #best.rows
-    local gap_y = spacing + (area.h - best.tall * scale - (count - 1) * spacing) / (count + 1)
-    local y = area.y + gap_y - spacing
-    for _, row in ipairs(best.rows) do
-        table.sort(row, by_x)
-        local gap_x = spacing + (area.w - row.w * scale - (#row - 1) * spacing) / (#row + 1)
-        local x = area.x + gap_x - spacing
-        for _, i in ipairs(row) do
-            local w, h = rects[i].w * scale, rects[i].h * scale
-            placed[i] = { x = x, y = y + (row.h * scale - h) / 2, w = w, h = h }
-            x = x + w + gap_x
+    local function evaluate(groups)
+        local k = #groups
+        for g = 1, k do
+            local gp, gs = 0, 0
+            for _, idx in ipairs(groups[g]) do
+                gp = math.max(gp, rects[idx][p_len])
+                gs = gs + rects[idx][s_len]
+            end
+            primary[g], sec_sum[g], counts[g] = gp, gs, #groups[g]
         end
-        y = y + row.h * scale + gap_y
+        for g = k + 1, #primary do primary[g], sec_sum[g], counts[g] = nil, nil, nil end
+
+        local scales, gap = waterfill_shelves(
+            primary, sec_sum, counts, area[p_len], area[s_len], spacing
+        )
+        if not scales then return end
+
+        local total_area = 0
+        for g = 1, k do
+            local sc2 = scales[g] * scales[g]
+            for _, idx in ipairs(groups[g]) do
+                total_area = total_area + rects[idx].w * rects[idx].h * sc2
+            end
+        end
+        if total_area <= best_area * (1 + 1e-6) then return end
+
+        local placed = {}
+        local total_p = (k - 1) * gap
+        for g = 1, k do total_p = total_p + primary[g] * scales[g] end
+        local p_cursor = area[p_pos] + math.max(0, (area[p_len] - total_p) / 2)
+        for g = 1, k do
+            local grp = {}
+            for i, idx in ipairs(groups[g]) do grp[i] = idx end
+            table.sort(grp, function(a, b)
+                local sa = rects[a][s_pos] + rects[a][s_len] / 2
+                local sb = rects[b][s_pos] + rects[b][s_len] / 2
+                if math.abs(sa - sb) > 1 then return sa < sb end
+                return a < b
+            end)
+            local sc = scales[g]
+            local gp = primary[g] * sc
+            local gs = sec_sum[g] * sc + (#grp - 1) * gap
+            local s_cursor = area[s_pos] + math.max(0, (area[s_len] - gs) / 2)
+            for _, idx in ipairs(grp) do
+                local pw = rects[idx][p_len] * sc
+                local sw = rects[idx][s_len] * sc
+                local box = {}
+                box[p_pos] = p_cursor + (gp - pw) / 2
+                box[p_len] = pw
+                box[s_pos] = s_cursor
+                box[s_len] = sw
+                placed[idx] = box
+                s_cursor = s_cursor + sw + gap
+            end
+            p_cursor = p_cursor + gp + gap
+        end
+        best_area, best_placed, best_gap = total_area, placed, gap
     end
-    return placed, scale
+
+    if n <= MAX_EXHAUSTIVE then
+        local masks = 2 ^ (n - 1)
+        for mask = 0, masks - 1 do
+            local groups = { { order[1] } }
+            local m = mask
+            for i = 2, n do
+                if m % 2 == 1 then
+                    groups[#groups + 1] = { order[i] }
+                else
+                    groups[#groups][#groups[#groups] + 1] = order[i]
+                end
+                m = math.floor(m / 2)
+            end
+            evaluate(groups)
+        end
+    else
+        local max_k = math.min(n, math.max(12, math.ceil(math.sqrt(n * 4))))
+        local dp, prev = {}, {}
+        for g = 1, max_k do dp[g], prev[g] = {}, {} end
+        local ps = 0
+        for i = 1, n do
+            ps = ps + rects[order[i]][s_len] + (i > 1 and spacing or 0)
+            dp[1][i], prev[1][i] = ps, 0
+        end
+        for g = 2, max_k do
+            for i = g, n do
+                local best_v, best_j = math.huge, g - 1
+                local gs = 0
+                for j = i, g, -1 do
+                    gs = gs + rects[order[j]][s_len] + (j < i and spacing or 0)
+                    local v = math.max(dp[g - 1][j - 1], gs)
+                    if v < best_v then best_v, best_j = v, j - 1 end
+                end
+                dp[g][i], prev[g][i] = best_v, best_j
+            end
+        end
+        for K = 1, max_k do
+            local groups, cur = {}, n
+            for g = K, 1, -1 do
+                local p = prev[g][cur]
+                local grp = {}
+                for idx = p + 1, cur do grp[#grp + 1] = order[idx] end
+                groups[g], cur = grp, p
+            end
+            evaluate(groups)
+        end
+    end
+
+    return best_placed, best_gap
+end
+
+local function displacement(placed, originals)
+    local sum = 0
+    for k, r in ipairs(placed) do
+        local dx = (r.x + r.w / 2) - (originals[k].x + originals[k].w / 2)
+        local dy = (r.y + r.h / 2) - (originals[k].y + originals[k].h / 2)
+        sum = sum + dx * dx + dy * dy
+    end
+    return sum
+end
+
+local function polish_shelf(shelf, originals, area, gap)
+    if not shelf then return nil, 0 end
+    local min_s = math.huge
+    for k, r in ipairs(shelf) do
+        min_s = math.min(min_s, r.w / originals[k].w)
+    end
+    local cap = math.min(M.MAX_SCALE, min_s * M.MAX_GROWTH)
+    fill_gaps(shelf, originals, area, math.max(0, gap - 1e-4), cap)
+    return shelf, covered(shelf)
 end
 
 local function round(value) return math.floor(value + 0.5) end
@@ -334,10 +459,8 @@ local function valid(box)
         and box.w > 0 and box.h > 0 and box.w < math.huge and box.h < math.huge
 end
 
---- The arrangement that keeps the windows' own layout, or `rows` where that
---- clumps. Moves `rects`.
-local function natural(rects, rows, area, spacing)
-    grid_piles(rects, area, spacing)
+--- The arrangement that keeps the windows' own layout.
+local function natural(rects, area, spacing)
     local placed, scale = fit(rects, area, spacing, function(px, py) return px <= py end)
     local shaped, shaped_scale = fit(rects, area, spacing, function(px, py, b)
         return px * b.w * area.h <= py * b.h * area.w
@@ -351,11 +474,32 @@ local function natural(rects, rows, area, spacing)
     fill_gaps(spread, rects, area, gap, cap)
     fill_gaps(placed, rects, area, gap, cap)
     if covered(spread) > covered(placed) * SPREAD_GAIN then placed = spread end
-    -- Separation gives up after MAX_PASSES; rows cannot overlap.
-    if rows and (any_overlap(placed) or covered(rows) > covered(placed) * ROWS_GAIN) then
-        placed = rows
-    end
     return placed
+end
+
+--- Whether shelves could still help: windows overlap, or are not all full size.
+local function improvable(placed, rects)
+    if #rects < 2 then return false end
+    return any_overlap(placed)
+        or covered(placed) < covered(rects) * M.MAX_SCALE * M.MAX_SCALE * 0.999
+end
+
+--- The better of column and row shelves, and the area it covers.
+local function shelves(rects, area, spacing)
+    local cols, cols_gap = pack_shelves(rects, area, spacing, "x")
+    local rows, rows_gap = pack_shelves(rects, area, spacing, "y")
+    local cols_area, rows_area
+    cols, cols_area = polish_shelf(cols, rects, area, cols_gap)
+    rows, rows_area = polish_shelf(rows, rects, area, rows_gap)
+
+    if rows and (not cols
+        or rows_area > cols_area * SHELF_TIE
+        or (cols_area <= rows_area * SHELF_TIE
+            and displacement(rows, rects) < displacement(cols, rects)))
+    then
+        return rows, rows_area
+    end
+    return cols, cols_area
 end
 
 --- Spread `boxes` ({x, y, w, h}, logical px) into `area`. Returns new boxes in
@@ -372,17 +516,20 @@ function M.arrange(boxes, area, spacing)
     local out = {}
     if #rects == 0 or not valid(area) then return out end
 
-    local rows, rows_scale = pack_rows(rects, area, spacing)
-    if rows then
-        -- About their centres only, so the rows stay evenly laid out.
-        fill_gaps(rows, rects, area, spacing, math.min(M.MAX_SCALE, rows_scale * M.MAX_GROWTH), CENTRED)
-    end
-
+    grid_piles(rects, area, spacing)
     -- Separating many windows takes longer than a frame, during which the
     -- compositor is stopped, and leaves nothing recognisable of the layout.
-    local crowded = rows ~= nil and #rects > M.NATURAL_LIMIT
-
-    local placed = crowded and rows or natural(rects, rows, area, spacing)
+    local crowded = #rects > M.NATURAL_LIMIT
+    local placed = not crowded and natural(rects, area, spacing) or nil
+    if not placed or improvable(placed, rects) then
+        local shelf, shelf_area = shelves(rects, area, spacing)
+        if shelf and (not placed or any_overlap(placed)
+            or shelf_area > covered(placed) * SHELF_GAIN)
+        then
+            placed = shelf
+        end
+    end
+    placed = placed or natural(rects, area, spacing)
 
     for k, r in ipairs(placed) do
         local left, top = round(r.x), round(r.y)
