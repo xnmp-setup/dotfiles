@@ -19,8 +19,13 @@ udev rule (scripts/system/g560/70-g560-lighting.rules) or root.
 """
 import errno
 import glob
+import json
 import os
+import re
 import select
+import shutil
+import signal
+import subprocess
 import sys
 import time
 
@@ -121,33 +126,36 @@ def target_colour(explicit=None):
     return rgb
 
 
-def main():
-    rgb = target_colour(sys.argv[1] if len(sys.argv) > 1 else None)
-    if rgb is None:
-        print("no colour stored yet (run set-theme); leaving lighting as is")
-        return
-    dev = sys.argv[2] if len(sys.argv) > 2 else find_hidraw()
+def apply_rgb(rgb, dev=None):
+    """Apply a 3-byte RGB colour to all fixed lighting zones.
+    Returns 0 on success, EXIT_NOT_CONNECTED (3) if absent, EXIT_TEMPFAIL (75)
+    if present but not ready, or raises RuntimeError on permanent errors.
+    """
+    dev = dev or find_hidraw()
     if not dev:
         print("G560 not connected", file=sys.stderr)
-        sys.exit(EXIT_NOT_CONNECTED)
+        return EXIT_NOT_CONNECTED
 
     try:
         fd = os.open(dev, os.O_RDWR)
     except PermissionError:
         # At login the uaccess ACL can lag the unit; if it persists, the udev
         # rule is missing (e.g. NixOS without services.udev.extraRules).
-        tempfail(f"no write access to {dev}: needs 70-g560-lighting.rules "
-                 "(chezmoi apply), or run as root")
+        print(f"no write access to {dev}: needs 70-g560-lighting.rules "
+              "(chezmoi apply), or run as root", file=sys.stderr)
+        return EXIT_TEMPFAIL
     except OSError as e:
         if e.errno == errno.ENOENT:
-            tempfail(f"{dev} not created yet")
-        sys.exit(f"cannot open {dev}: {e.strerror}")
+            print(f"{dev} not created yet", file=sys.stderr)
+            return EXIT_TEMPFAIL
+        raise RuntimeError(f"cannot open {dev}: {e.strerror}") from e
+
     applied = 0
     try:
         r = request(fd, 0x00, 0, FEAT_LED.to_bytes(2, "big"))  # root.getFeature
         led = r[0]
         if led == 0:
-            sys.exit("device does not expose feature 0x8070")
+            raise RuntimeError("device does not expose feature 0x8070")
         zones = request(fd, led, 0)[0]                          # getInfo
         for z in range(zones):
             n_eff = request(fd, led, 1, bytes([z]))[3]          # getZoneInfo
@@ -164,11 +172,173 @@ def main():
             print(f"zone {z}: fixed #{rgb.hex()}")
             applied += 1
     except TimeoutError as e:
-        tempfail(str(e))
+        print(str(e), file=sys.stderr)
+        return EXIT_TEMPFAIL
     finally:
         os.close(fd)
     if not applied:
-        sys.exit("no lighting zone supports a fixed colour")
+        raise RuntimeError("no lighting zone supports a fixed colour")
+    return 0
+
+
+def parse_login1_monitor_lines(lines):
+    """Yield (member, active) pairs from `busctl --system monitor` output."""
+    current = None
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+                member = obj.get("member")
+                data = (obj.get("payload") or {}).get("data")
+                if member in ("PrepareForSleep", "PrepareForShutdown") and isinstance(data, list) and data and isinstance(data[0], bool):
+                    yield (member, data[0])
+            except json.JSONDecodeError:
+                pass
+            continue
+        if line.startswith("\u2023") or line.startswith("Type="):
+            current = None
+        m = re.search(r"\bMember=(PrepareForSleep|PrepareForShutdown)\b", line)
+        if m:
+            current = m.group(1)
+            continue
+        if current:
+            bm = re.search(r"\bBOOLEAN\s+(true|false)\s*;", line)
+            if bm:
+                yield (current, bm.group(1) == "true")
+                current = None
+
+
+def _start_inhibit():
+    if not shutil.which("systemd-inhibit"):
+        return None
+    try:
+        return subprocess.Popen(
+            [
+                "systemd-inhibit",
+                "--what=sleep:shutdown",
+                "--mode=delay",
+                "--who=g560-lighting",
+                "--why=Turn off Logitech G560 LEDs on sleep or shutdown",
+                "sleep",
+                "infinity",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return None
+
+
+def _stop_proc(proc):
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=1)
+    except OSError:
+        pass
+
+
+def watch_power():
+    """Turn G560 LEDs off on sleep/shutdown and restore stored colour on wake."""
+    busctl = shutil.which("busctl")
+    if not busctl:
+        sys.exit(EXIT_NOT_CONNECTED)
+
+    def _safe_off():
+        try:
+            apply_rgb(b"\x00\x00\x00")
+        except Exception:
+            pass
+
+    def _safe_restore(wait_sec=10.0):
+        rgb = target_colour(None)
+        if rgb is None:
+            return
+        deadline = time.monotonic() + wait_sec
+        while True:
+            try:
+                rc = apply_rgb(rgb)
+            except Exception:
+                return
+            if rc == 0 or time.monotonic() >= deadline:
+                return
+            time.sleep(1.0)
+
+    inhibit = _start_inhibit()
+    monitor = subprocess.Popen(
+        [
+            busctl,
+            "--system",
+            "monitor",
+            "--match",
+            "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
+            "--match",
+            "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForShutdown'",
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+    )
+
+    stop = False
+
+    def _handle_sig(_sig, _frame):
+        nonlocal stop
+        stop = True
+        _stop_proc(monitor)
+
+    signal.signal(signal.SIGTERM, _handle_sig)
+    signal.signal(signal.SIGINT, _handle_sig)
+
+    try:
+        for member, active in parse_login1_monitor_lines(monitor.stdout):
+            if stop:
+                break
+            if member == "PrepareForSleep":
+                if active:
+                    _safe_off()
+                    _stop_proc(inhibit)
+                    inhibit = None
+                else:
+                    if inhibit is None or inhibit.poll() is not None:
+                        inhibit = _start_inhibit()
+                    _safe_restore()
+            elif member == "PrepareForShutdown" and active:
+                _safe_off()
+                _stop_proc(inhibit)
+                inhibit = None
+    finally:
+        _stop_proc(inhibit)
+        _stop_proc(monitor)
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--watch":
+        watch_power()
+        return
+    rgb = target_colour(sys.argv[1] if len(sys.argv) > 1 else None)
+    if rgb is None:
+        print("no colour stored yet (run set-theme); leaving lighting as is")
+        return
+    dev = sys.argv[2] if len(sys.argv) > 2 else None
+    try:
+        rc = apply_rgb(rgb, dev)
+    except RuntimeError as e:
+        sys.exit(str(e))
+    if rc != 0:
+        sys.exit(rc)
 
 
 if __name__ == "__main__":

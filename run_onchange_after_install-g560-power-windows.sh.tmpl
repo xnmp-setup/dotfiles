@@ -1,0 +1,40 @@
+#!/bin/sh
+# Compile and register the native Windows G560PowerWatch.exe daemon when running
+# under WSL and a Logitech G560 speaker is present (or colour state exists).
+#
+# Keyed on g560-power-windows.ps1 so it re-runs only when the Windows watcher
+# changes. No-op on Linux, macOS, or Windows machines without a G560 speaker.
+# g560-power-windows.ps1: {{ include "scripts/lib/g560-power-windows.ps1" | sha256sum }}
+
+set -eu
+
+[ -n "${WSL_DISTRO_NAME:-}" ] || exit 0
+command -v powershell.exe >/dev/null 2>&1 || exit 0
+command -v wslpath >/dev/null 2>&1 || exit 0
+
+win_profile=$(powershell.exe -NoProfile -NonInteractive -Command '[Environment]::GetFolderPath("UserProfile")' 2>/dev/null | tr -d '\r') || exit 0
+[ -n "$win_profile" ] || exit 0
+win_home=$(wslpath -u "$win_profile") || exit 0
+
+state_root="${XDG_STATE_HOME:-$HOME/.local/state}"
+colour_file="$state_root/g560-lighting/colour"
+
+# Skip on Windows machines that do not have a G560 connected (unless already configured).
+if [ ! -f "$colour_file" ]; then
+  has_g560=$(powershell.exe -NoProfile -NonInteractive -Command 'if (Get-PnpDevice -PresentOnly -Class HIDClass -ErrorAction SilentlyContinue | Where-Object InstanceId -like "HID\VID_046D&PID_0A78&*") { "yes" }' 2>/dev/null | tr -d '\r') || true
+  [ "$has_g560" = "yes" ] || exit 0
+fi
+
+# Mirror active G560 colour into Windows LocalAppData.
+win_colour_unix="$win_home/AppData/Local/g560-lighting/colour"
+if [ -f "$colour_file" ]; then
+  mkdir -p "${win_colour_unix%/*}"
+  cp -f "$colour_file" "$win_colour_unix"
+fi
+
+ps_unix="${CHEZMOI_SOURCE_DIR:-$HOME/.local/share/chezmoi}/scripts/lib/g560-power-windows.ps1"
+ps_win=$(wslpath -w "$ps_unix") || exit 0
+colour_win=$(wslpath -w "$win_colour_unix") || exit 0
+
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps_win" -ColourPath "$colour_win" ||
+  printf 'windows G560 power watcher: skipped (install failed)\n' >&2

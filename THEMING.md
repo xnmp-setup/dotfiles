@@ -79,24 +79,28 @@ all three LED channels brightly, making the wall glow pale and glaring.
   `catppuccin-lavender`) keep a soft tint, and pastels (`33–60%` S) become rich
   matching LED colours (`70–93%` S; Blood Rose `#e583b5` → `#e52b8a` on Hue,
   `#780427` on G560).
-- On **light themes**, `hue theme --mode light` turns the Hue Play light bars
-  **off**. On **dark themes**, `hue theme --mode dark` powers them on at **25%**
-  brightness (overridable via `theme_brightness` / `theme_brightness_dark` in
-  `~/.config/hue/config.json`, or `--brightness` / `--keep-brightness`).
+- On **light themes**, both Hue Play (`hue theme --mode light`) and G560
+  (`000000` PWM) turn their LEDs **off**. On **dark themes**, Hue Play powers on
+  at **25%** brightness (overridable via `theme_brightness` /
+  `theme_brightness_dark` in `~/.config/hue/config.json`, or `--brightness` /
+  `--keep-brightness`) and G560 takes the matching deepened accent.
 - Only Hue Play light bars (`metadata.archetype == "hue_play"`, overridable via
   `theme_targets` in `~/.config/hue/config.json`) are updated. Because the
   bridge is reached over LAN HTTPS, the same path runs on Linux, Windows
   (WSL / Raycast), and macOS; unpaired machines or unreachable bridges stay
   silent.
-- Power lifecycle (boot/logon, sleep/wake, shutdown): on Linux,
-  `hue-lighting.service` runs `hue power watch --restore-on-start` using
-  `systemd-inhibit --what=sleep:shutdown --mode=delay` + `busctl monitor` so
-  bars turn off before networking tears down and restore on boot/wake (on for
-  dark themes, off for light). On Windows, `scripts/lib/hue-power-windows.ps1`
-  compiles a zero-console `.exe` (`%LOCALAPPDATA%\hue-lighting\HuePowerWatch.exe`)
-  started by per-user Scheduled Task `HueLightingPower` that listens to
-  `WM_POWERBROADCAST` (S3 & Modern Standby) and `WM_QUERYENDSESSION`/`WM_ENDSESSION`
-  using the pre-synced `%LOCALAPPDATA%\hue-lighting\state.json`.
+- Power lifecycle (boot/logon, sleep/wake, shutdown) for both Hue Play and G560:
+  on Linux, `hue-lighting.service` (`hue power watch --restore-on-start`) and
+  `g560-lighting-power.service` (`g560-lighting --watch`, paired with
+  `g560-lighting.service` for login/hotplug) hold a
+  `systemd-inhibit --what=sleep:shutdown --mode=delay` lock and monitor
+  `busctl --system monitor` so LEDs turn off before suspend/shutdown and restore
+  on boot/wake (on for dark themes, off for light). On Windows,
+  `scripts/lib/hue-power-windows.ps1` and `scripts/lib/g560-power-windows.ps1`
+  compile zero-console `.exe` daemons (`HuePowerWatch.exe`, `G560PowerWatch.exe`)
+  launched via per-user interactive Scheduled Tasks (`HueLightingPower`,
+  `G560LightingPower`) that handle `PowerForm` `SessionEnding`,
+  `PowerModeChanged`, `WM_POWERBROADCAST`, and `WM_QUERYENDSESSION`/`WM_ENDSESSION`.
 
 ## Translucency
 

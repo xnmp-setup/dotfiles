@@ -332,11 +332,12 @@ fi
 # speaker (exit 3) stays quiet.
 g560_section() {
   if [[ -n "$windows_home" || -d /sys/class/hidraw ]]; then
-    if ! g560_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(g560_colour_file)"; then
+    if ! g560_write_theme_colour "$HOME/.config/tauri-explorer/themes/$slug.css" "$(g560_colour_file)" "$theme_mode"; then
       skipped+=("G560 lighting ($g560_theme_error)")
     elif [[ -n "$windows_home" ]] || command -v g560-lighting &>/dev/null; then
       g560_status=0
       if [[ -n "$windows_home" ]]; then
+        g560_sync_windows_colour "$windows_home" "$(<"$(g560_colour_file)")"
         windows_theme_g560 "$(<"$(g560_colour_file)")" || g560_status=$?
         g560_output=$windows_theme_error
       else
@@ -344,7 +345,11 @@ g560_section() {
       fi
       case "$g560_status" in
         0)
-          echo "  ✓ G560 lighting → #$(<"$(g560_colour_file)")"
+          if [[ "$theme_mode" == light ]]; then
+            echo "  ✓ G560 lighting → off"
+          else
+            echo "  ✓ G560 lighting → #$(<"$(g560_colour_file)")"
+          fi
           reload+=("G560 lighting: applied automatically")
           ((changed++))
           ;;

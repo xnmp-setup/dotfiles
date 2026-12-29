@@ -61,19 +61,24 @@ g560_led_colour() {
 }
 
 # Derive the LED colour from a palette and store it for g560-lighting.
-#   g560_write_theme_colour <palette.css> <destination>
+#   g560_write_theme_colour <palette.css> <destination> [dark|light]
+# On light themes, stores 000000 (LEDs off) to match the Hue Play light bars.
 g560_write_theme_colour() {
-  local palette_file="$1" destination="$2" accent led temporary
+  local palette_file="$1" destination="$2" mode="${3:-dark}" accent led temporary
 
   g560_theme_error=""
-  if [[ ! -f "$palette_file" ]]; then
-    g560_theme_error="palette not found: $palette_file"
-    return 1
-  fi
-  accent=$(css_var "$palette_file" accent) || true
-  if [[ -z "$accent" ]] || ! led=$(g560_led_colour "$accent"); then
-    g560_theme_error="palette has no solid accent colour"
-    return 1
+  if [[ "$mode" == light ]]; then
+    led="000000"
+  else
+    if [[ ! -f "$palette_file" ]]; then
+      g560_theme_error="palette not found: $palette_file"
+      return 1
+    fi
+    accent=$(css_var "$palette_file" accent) || true
+    if [[ -z "$accent" ]] || ! led=$(g560_led_colour "$accent"); then
+      g560_theme_error="palette has no solid accent colour"
+      return 1
+    fi
   fi
 
   mkdir -p -- "${destination%/*}" || {
@@ -88,5 +93,22 @@ g560_write_theme_colour() {
     rm -f -- "$temporary"
     g560_theme_error="cannot write $destination"
     return 1
+  fi
+}
+
+# Mirror the active G560 LED colour into %LOCALAPPDATA%\g560-lighting\colour so
+# the native Windows G560PowerWatch daemon can restore it on boot/wake without
+# calling into WSL.
+#   g560_sync_windows_colour <windows-home-unix-path> <RRGGBB>
+g560_sync_windows_colour() {
+  local win_home="$1" colour="$2" dir dest tmp
+  [[ -n "$win_home" && -d "$win_home" ]] || return 0
+  [[ "$colour" =~ ^[[:xdigit:]]{6}$ ]] || return 0
+  dir="$win_home/AppData/Local/g560-lighting"
+  dest="$dir/colour"
+  mkdir -p -- "$dir" 2>/dev/null || return 0
+  tmp=$(mktemp "$dest.XXXXXX" 2>/dev/null) || return 0
+  if ! printf '%s\n' "$colour" >"$tmp" 2>/dev/null || ! mv -f -- "$tmp" "$dest" 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null || true
   fi
 }

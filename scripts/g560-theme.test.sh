@@ -89,6 +89,17 @@ fi
 [[ "$g560_theme_error" == *"accent"* ]] || fail "error: $g560_theme_error"
 [[ $(cat "$target") == 990000 ]] || fail "failed write clobbered stored colour"
 
+# Light themes store 000000 (LEDs off).
+g560_write_theme_colour "$palette" "$target" light || fail "light write failed: $g560_theme_error"
+[[ $(cat "$target") == 000000 ]] || fail "light stored colour: $(cat "$target")"
+
+# Windows colour mirror writes atomically into AppData/Local/g560-lighting/colour.
+win_home="$test_root/win"
+mkdir -p "$win_home"
+g560_sync_windows_colour "$win_home" 780427
+[[ $(cat "$win_home/AppData/Local/g560-lighting/colour") == 780427 ]] \
+  || fail "windows synced colour mismatch"
+
 # Default location follows XDG_STATE_HOME.
 [[ $(XDG_STATE_HOME=/x g560_colour_file) == /x/g560-lighting/colour ]] \
   || fail "colour file ignores XDG_STATE_HOME"

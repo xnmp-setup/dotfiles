@@ -1,0 +1,23 @@
+# Turns Logitech G560 speaker LEDs off before sleep and shutdown (holding a
+# logind delay inhibitor so the HID++ command completes in time) and restores
+# the stored theme colour on wake. Boot/login and hotplug are handled by
+# g560-lighting.service.
+#
+# Skips cleanly on machines without a G560 speaker, under WSL (where Windows
+# runs G560PowerWatch natively), or without busctl.
+[Unit]
+Description=Sync Logitech G560 lighting with sleep and shutdown
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c 'grep -qsi "0000046D:00000A78" /sys/class/hidraw/*/device/uevent'
+ExecCondition=/bin/sh -c '[ -z "$${WSL_DISTRO_NAME:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ]'
+ExecCondition=/bin/sh -c 'command -v busctl >/dev/null 2>&1'
+ExecStart=%h/.local/bin/g560-lighting --watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target graphical-session.target
