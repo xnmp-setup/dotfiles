@@ -38,6 +38,13 @@ max-visible=4
 # accepts only style options.
 include=~/.config/mako/theme
 
+# Low battery (~/.local/bin/battery-notify) stays until dismissed, overriding
+# the 10-second expiry above; any click dismisses it.
+[app-name=Battery]
+default-timeout=0
+on-button-left=dismiss
+on-touch=dismiss
+
 # Claude Code's own terminal notifications arrive through Ghostty's OSC 9
 # forwarding. agent-notify replaces them, and ~/.claude.json's
 # preferredNotifChannel should stop them at the source; this is the backstop,
@@ -51,3 +58,7 @@ invisible=1
 # active are hidden but still land in history (`makoctl restore`).
 [mode=do-not-disturb]
 invisible=1
+
+# A dying battery is worth breaking focus for.
+[mode=do-not-disturb app-name=Battery]
+invisible=0

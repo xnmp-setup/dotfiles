@@ -32,9 +32,11 @@ expect_led "#ffffff" 999999
 expect_led 000000 000000
 # Shorthand hex is accepted.
 expect_led "#f00" 990000
-# A muted accent keeps its depth: ethereal's #7d82d9 is a dark indigo on the
-# LEDs, not a full-brightness blue.
-expect_led 7d82d9 1f226a
+# A muted accent keeps its depth and deepens pastels (matching Hue Play):
+# ethereal's #7d82d9 is a deep indigo, and blood-rose's #e583b5 becomes a deep
+# rose rather than pale pink.
+expect_led 7d82d9 03056a
+expect_led e583b5 780427
 # Gamma never brightens: every channel is at most its input value.
 for c in 88c0d0 da7a6f a7c080 e95678 7aa2f7; do
   led=$(g560_led_colour "$c")

@@ -7,6 +7,7 @@ local app_switcher   = require("app_switcher")
 local display_mirrors = require("display_mirror")
 local exposes        = require("expose")
 local focus_dims     = require("focus_dim")
+local fullscreen_escapes = require("fullscreen_escape")
 local gap_steps      = require("gaps")
 local group_actions  = require("group_actions")
 local host_capabilities = require("host_capabilities")
@@ -3796,6 +3797,92 @@ do
     equal("an absurdly large gap clamps to the maximum level",
         gap_steps.level_of(1e9, 5), gap_steps.MAX_LEVEL)
     equal("a zero base cannot divide", gap_steps.level_of(10, 0), 1)
+end
+
+--------------------------------------------------------------------------------
+-- Fullscreen Escape double-tap
+--------------------------------------------------------------------------------
+
+do
+    local ws = { id = 1, name = "1" }
+    local term = window("term", "com.mitchellh.ghostty", ws, 1)
+    local browser = window("browser", "google-chrome", ws, 2)
+    term.fullscreen = 2
+    browser.fullscreen = 2
+
+    local hl, control = fake_runtime({ active = term, windows = { term, browser } })
+    local suppressed = false
+    local esc = fullscreen_escapes.new(hl, {
+        suppressed = function() return suppressed end,
+    })
+
+    check("first Escape tap keeps fullscreen active", not esc.press())
+    equal("fullscreen stays set after one tap", term.fullscreen, 2)
+    check("second Escape tap within window exits fullscreen", esc.press())
+    equal("fullscreen is unset after double-tap", term.fullscreen, 0)
+    check("a third Escape tap does nothing once unfullscreened", not esc.press())
+    equal("window remains unfullscreened", term.fullscreen, 0)
+
+    -- Drain the first tap's cancelled timer before testing expiry.
+    check("first tap's superseded timer fires harmlessly",
+        control.run_timer(fullscreen_escapes.WINDOW_MS))
+
+    -- Slow taps separated by more than WINDOW_MS never exit fullscreen.
+    term.fullscreen = 2
+    check("first tap arms the timer", not esc.press())
+    check("timeout expires the pending tap", control.run_timer(fullscreen_escapes.WINDOW_MS))
+    check("a tap after expiry starts fresh instead of exiting", not esc.press())
+    equal("still fullscreen after two slow taps", term.fullscreen, 2)
+    check("a fast follow-up tap then exits fullscreen", esc.press())
+    equal("exited fullscreen on the fast pair", term.fullscreen, 0)
+    check("drain timer from the fast pair", control.run_timer(fullscreen_escapes.WINDOW_MS))
+
+    -- Stale timer from an earlier cancelled tap cannot clear a newly armed tap.
+    term.fullscreen = 2
+    esc.press() -- tap 1 (timer #1)
+    esc.press() -- tap 2: exits fullscreen, bumps generation
+    term.fullscreen = 2
+    esc.press() -- fresh tap 1 (timer #2)
+    check("stale timer runs without error", control.run_timer(fullscreen_escapes.WINDOW_MS))
+    check("stale timer does not cancel the newer tap", esc.press())
+    equal("the newer double-tap still exits fullscreen", term.fullscreen, 0)
+    check("drain timer from the newer pair", control.run_timer(fullscreen_escapes.WINDOW_MS))
+
+    -- Maximized (1) and normal (0) windows are left alone.
+    term.fullscreen = 1
+    check("maximized window ignores first Escape", not esc.press())
+    check("maximized window ignores second Escape", not esc.press())
+    equal("maximized state stays intact", term.fullscreen, 1)
+
+    -- Switching focus to another fullscreen window resets the pending tap.
+    term.fullscreen = 2
+    browser.fullscreen = 2
+    esc.press()
+    control.set_active(browser)
+    control.emit("window.active")
+    check("first Escape on newly focused fullscreen window does not exit", not esc.press())
+    equal("second window stays fullscreen after single tap", browser.fullscreen, 2)
+    check("second Escape on that window exits fullscreen", esc.press())
+    equal("second window exits fullscreen on its own double-tap", browser.fullscreen, 0)
+
+    -- Closing the window clears the pending tap.
+    term.fullscreen = 2
+    control.set_active(term)
+    control.emit("window.active")
+    esc.press()
+    control.emit("window.close", term)
+    check("closing the window resets pending state", not esc.press())
+    equal("re-tapping after close requires a full double-tap", term.fullscreen, 2)
+
+    -- Suppressed while an overlay (e.g. Mission Control) owns Escape.
+    suppressed = true
+    check("suppressed first tap is ignored", not esc.press())
+    check("suppressed second tap is ignored", not esc.press())
+    equal("fullscreen unchanged while suppressed", term.fullscreen, 2)
+    suppressed = false
+    check("unsuppressed tap starts fresh", not esc.press())
+    check("unsuppressed double-tap exits fullscreen", esc.press())
+    equal("exits fullscreen once unsuppressed", term.fullscreen, 0)
 end
 
 io.write(("%d checks, %d failures\n"):format(checks, failures))

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# battery-notify — one sticky notification when the battery runs low.
+#
+# Started from hyprland.lua. Fires once per discharge when the charge reaches
+# the threshold, and re-arms when the charger is connected. The card stays until
+# dismissed because of the [app-name=Battery] rule in ~/.config/mako/config.
+#
+# Reads Linux sysfs and needs notify-send (libnotify, outside this repo).
+# Without a battery or notify-send it exits quietly, so desktops, macOS and WSL
+# without a battery are unaffected.
+#
+#   BATTERY_NOTIFY_THRESHOLD  percent, default 30
+#   BATTERY_NOTIFY_INTERVAL   seconds between checks, default 60
+#   BATTERY_NOTIFY_SYSFS      power supply directory, for tests
+#   BATTERY_NOTIFY_ONCE       non-empty: check once and exit, for tests
+
+threshold=${BATTERY_NOTIFY_THRESHOLD:-30}
+interval=${BATTERY_NOTIFY_INTERVAL:-60}
+sysfs=${BATTERY_NOTIFY_SYSFS:-/sys/class/power_supply}
+
+# Prints "<percent> <discharging|plugged|unknown>" across all system batteries
+# (peripheral batteries are named otherwise), or nothing if there are none.
+read_battery() {
+    local dir capacity status total=0 count=0 state=unknown
+    for dir in "$sysfs"/BAT* "$sysfs"/CMB*; do
+        [[ -r $dir/capacity ]] || continue
+        capacity=$(cat "$dir/capacity" 2>/dev/null)
+        [[ $capacity =~ ^[0-9]{1,3}$ ]] || continue
+        total=$((total + 10#$capacity))
+        count=$((count + 1))
+        status=$(cat "$dir/status" 2>/dev/null)
+        case $status in
+            Discharging) state=discharging ;;
+            Charging | Full | "Not charging")
+                [[ $state == discharging ]] || state=plugged ;;
+        esac
+    done
+    ((count > 0)) && echo "$((total / count)) $state"
+}
+
+# Prints the new notification id, which replaces any card still on screen.
+send() {
+    notify-send --print-id ${2:+--replace-id="$2"} \
+        --app-name=Battery --urgency=critical --icon=battery-low \
+        "Battery at $1%" "Plug in the charger."
+}
+
+command -v notify-send >/dev/null 2>&1 || exit 0
+[[ -n $(read_battery) ]] || exit 0
+
+# A second login must not stack a second watcher.
+if [[ -z ${BATTERY_NOTIFY_ONCE:-} ]] && command -v flock >/dev/null 2>&1; then
+    exec 9>"${XDG_RUNTIME_DIR:-/tmp}/battery-notify.lock"
+    flock -n 9 || exit 0
+fi
+
+notified=
+id=
+while :; do
+    read -r percent state <<<"$(read_battery)"
+    if [[ $state == plugged ]]; then
+        notified=
+    elif [[ $state == discharging && -z $notified ]] && ((percent <= threshold)); then
+        # A failed send (no notification daemon yet) is retried next round.
+        if new_id=$(send "$percent" "$id"); then
+            id=$new_id
+            notified=1
+        fi
+    fi
+    [[ -z ${BATTERY_NOTIFY_ONCE:-} ]] || break
+    sleep "$interval" 9>&-
+done

@@ -249,6 +249,14 @@ function M.new(hl, window_actions, options)
             if not (workspace and workspace.id) then return end
 
             local active = hl.get_active_window()
+            -- In Mission Control the key picks the app, so it never hides or
+            -- cycles the one that happens to be focused underneath.
+            if active and M.matches(app.classes, active.class)
+                and options.overview_open and options.overview_open()
+                and options.select_target and options.select_target(active)
+            then
+                return
+            end
             if active and M.matches(app.classes, active.class) then
                 local windows = hl.get_windows() or {}
                 local local_windows = app_windows(windows, app.classes, workspace.id)
@@ -333,6 +341,7 @@ function M.new(hl, window_actions, options)
                             window = window,
                         }))
                     end
+                    if options.select_target and options.select_target(hidden[1]) then return end
                     window_actions.focus_exact(hidden[1])
                     return
                 end
@@ -341,6 +350,7 @@ function M.new(hl, window_actions, options)
                     classes = app.classes,
                     workspace_id = workspace.id,
                 }
+                if options.dismiss_overview then options.dismiss_overview() end
                 local command = running and (app.new_window or app.launch) or app.launch
                 hl.exec_cmd(command, { workspace = tostring(workspace.id) })
                 return

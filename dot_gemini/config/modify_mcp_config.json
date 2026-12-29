@@ -1,0 +1,15 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  Preserve any other MCP servers configured outside chezmoi while managing
+  the local Philips Hue MCP server (`~/.local/bin/hue mcp`). Safe on machines
+  without a paired Hue Bridge: the server still starts cleanly and returns an
+  actionable pairing hint only if a tool is invoked.
+*/ -}}
+{{- $cfg := dict -}}
+{{- if .chezmoi.stdin | trim -}}
+{{-   $cfg = fromJson .chezmoi.stdin -}}
+{{- end -}}
+{{- $cfg = setValueAtPath "mcpServers.hue" (dict
+      "command" (printf "%s/.local/bin/hue" .chezmoi.homeDir)
+      "args" (list "mcp")) $cfg -}}
+{{- toPrettyJson "  " $cfg -}}

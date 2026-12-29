@@ -102,3 +102,6 @@ windows-terminal/settings.json
 .cc-glm/scripts
 .cc-glm/skills
 .cc-glm/statusline.sh
+
+# Unused Claude Code git workflow hook; never registered in settings.json.
+.claude/hooks/git/git_rules.sh

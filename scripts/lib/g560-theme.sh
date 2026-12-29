@@ -17,14 +17,20 @@ g560_colour_file() {
 
 # Screen colour -> LED drive colour (RRGGBB, no '#').
 #
-# LED PWM is linear in light, so sRGB values sent as-is look washed out
-# (pastel accents read as near-white). Decode sRGB to linear light — the gamma
-# correction LED controllers such as WLED apply — which keeps the accent's own
-# brightness: a muted accent stays a deep colour rather than being driven to
-# full. G560_LED_BRIGHTNESS (percent) then dims everything: the G560's LEDs at
-# full PWM read much brighter than the same colour on screen. Only a
-# near-black result is lifted (hue kept) to G560_LED_FLOOR on its brightest
-# channel, so a dark accent still lights the speaker. Black stays black.
+# Dark-theme UI accents are pastel so they stay readable on dark surfaces;
+# pushing HSV saturation via s' = 1 - (1 - s)^3 (same curve as Hue Play in
+# ~/.local/bin/hue, see THEMING.md) deepens pastels into rich LED colours while
+# keeping hue exact and neutral greys untouched.
+#
+# LED PWM is linear in light, so sRGB values sent as-is look washed out.
+# Decode sRGB to linear light — the gamma correction LED controllers such as
+# WLED apply — which keeps the accent's own brightness: a muted accent stays a
+# deep colour rather than being driven to full. G560_LED_BRIGHTNESS (percent)
+# then dims everything: the G560's LEDs at full PWM read much brighter than the
+# same colour on screen. Only a near-black result is lifted (hue kept) to
+# G560_LED_FLOOR on its brightest channel, so a dark accent still lights the
+# speaker. Black stays black.
+G560_SATURATION_EXPONENT=3
 G560_LED_BRIGHTNESS=60
 G560_LED_FLOOR=48
 g560_led_colour() {
@@ -33,9 +39,17 @@ g560_led_colour() {
   [[ "$hex" =~ ^[[:xdigit:]]{6}$ ]] || return 1
   # Hex parsing in bash: strtonum is gawk-only (mawk, BWK awk lack it).
   awk -v r=$((16#${hex:0:2})) -v g=$((16#${hex:2:2})) -v b=$((16#${hex:4:2})) \
+      -v expn="$G560_SATURATION_EXPONENT" \
       -v scale="$G560_LED_BRIGHTNESS" -v floor="$G560_LED_FLOOR" '
     function lin(v) { v /= 255; return (v <= 0.04045) ? v / 12.92 : ((v + 0.055) / 1.055) ^ 2.4 }
     BEGIN {
+      hi = r; if (g > hi) hi = g; if (b > hi) hi = b
+      lo = r; if (g < lo) lo = g; if (b < lo) lo = b
+      if (hi > lo) {
+        sat = (hi - lo) / hi
+        ks = (1 - (1 - sat) ^ expn) / sat
+        r = hi - (hi - r) * ks; g = hi - (hi - g) * ks; b = hi - (hi - b) * ks
+      }
       s = 255 * scale / 100
       r = lin(r) * s; g = lin(g) * s; b = lin(b) * s
       m = r; if (g > m) m = g; if (b > m) m = b

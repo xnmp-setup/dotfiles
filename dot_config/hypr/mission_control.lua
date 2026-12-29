@@ -26,7 +26,8 @@
 --      while the rest sits sparse), partition the centre-ordered windows into
 --      balanced columns or rows and water-fill shorter shelves into leftover
 --      space, keeping every shelf within MAX_GROWTH of the base scale. Shelves
---      replace the natural spread only when they buy clearly more coverage.
+--      replace the natural spread only when they buy clearly more coverage, or
+--      when separation gave up with windows still overlapping.
 -- Windows piled on one centre carry no order to keep; they are laid out as a
 -- grid first, shaped for the screen.
 
@@ -34,6 +35,7 @@ local M = {}
 
 M.SPACING = 24        -- logical px between spread windows, before scaling
 M.MAX_SCALE = 0.85    -- never larger than this, so F1 always visibly zooms out
+M.NATURAL_LIMIT = 15  -- more windows than this go straight to shelves: see arrange
 M.MAX_GROWTH = 1.5    -- filling gaps grows a window at most this much past the fit
 local MAX_PASSES = 200
 local GROW_STEP = 0.02
@@ -47,6 +49,15 @@ local function overlap(a, b, spacing)
     local py = math.min(a.y + a.h, b.y + b.h) - math.max(a.y, b.y) + spacing
     if px > 0 and py > 0 then return px, py end
     return nil
+end
+
+local function any_overlap(rects)
+    for i = 1, #rects - 1 do
+        for j = i + 1, #rects do
+            if overlap(rects[i], rects[j], 0) then return true end
+        end
+    end
+    return false
 end
 
 local function bounds(rects)
@@ -448,6 +459,49 @@ local function valid(box)
         and box.w > 0 and box.h > 0 and box.w < math.huge and box.h < math.huge
 end
 
+--- The arrangement that keeps the windows' own layout.
+local function natural(rects, area, spacing)
+    local placed, scale = fit(rects, area, spacing, function(px, py) return px <= py end)
+    local shaped, shaped_scale = fit(rects, area, spacing, function(px, py, b)
+        return px * b.w * area.h <= py * b.h * area.w
+    end)
+    if shaped_scale > scale * SPREAD_GAIN then placed, scale = shaped, shaped_scale end
+
+    local gap, cap = spacing * scale, math.min(M.MAX_SCALE, scale * M.MAX_GROWTH)
+    local spread = copy(placed)
+    spread_axis(spread, area.x, area.w, "x", "w", 1 / scale)
+    spread_axis(spread, area.y, area.h, "y", "h", 1 / scale)
+    fill_gaps(spread, rects, area, gap, cap)
+    fill_gaps(placed, rects, area, gap, cap)
+    if covered(spread) > covered(placed) * SPREAD_GAIN then placed = spread end
+    return placed
+end
+
+--- Whether shelves could still help: windows overlap, or are not all full size.
+local function improvable(placed, rects)
+    if #rects < 2 then return false end
+    return any_overlap(placed)
+        or covered(placed) < covered(rects) * M.MAX_SCALE * M.MAX_SCALE * 0.999
+end
+
+--- The better of column and row shelves, and the area it covers.
+local function shelves(rects, area, spacing)
+    local cols, cols_gap = pack_shelves(rects, area, spacing, "x")
+    local rows, rows_gap = pack_shelves(rects, area, spacing, "y")
+    local cols_area, rows_area
+    cols, cols_area = polish_shelf(cols, rects, area, cols_gap)
+    rows, rows_area = polish_shelf(rows, rects, area, rows_gap)
+
+    if rows and (not cols
+        or rows_area > cols_area * SHELF_TIE
+        or (cols_area <= rows_area * SHELF_TIE
+            and displacement(rows, rects) < displacement(cols, rects)))
+    then
+        return rows, rows_area
+    end
+    return cols, cols_area
+end
+
 --- Spread `boxes` ({x, y, w, h}, logical px) into `area`. Returns new boxes in
 --- the same order; entries that are not usable boxes come back as nil.
 function M.arrange(boxes, area, spacing)
@@ -463,41 +517,19 @@ function M.arrange(boxes, area, spacing)
     if #rects == 0 or not valid(area) then return out end
 
     grid_piles(rects, area, spacing)
-    local placed, scale = fit(rects, area, spacing, function(px, py) return px <= py end)
-    local shaped, shaped_scale = fit(rects, area, spacing, function(px, py, b)
-        return px * b.w * area.h <= py * b.h * area.w
-    end)
-    if shaped_scale > scale * SPREAD_GAIN then placed, scale = shaped, shaped_scale end
-
-    local gap, cap = spacing * scale, math.min(M.MAX_SCALE, scale * M.MAX_GROWTH)
-    local spread = copy(placed)
-    spread_axis(spread, area.x, area.w, "x", "w", 1 / scale)
-    spread_axis(spread, area.y, area.h, "y", "h", 1 / scale)
-    fill_gaps(spread, rects, area, gap, cap)
-    fill_gaps(placed, rects, area, gap, cap)
-    if covered(spread) > covered(placed) * SPREAD_GAIN then placed = spread end
-
-    local best_area = covered(placed)
-    local max_area = covered(rects) * M.MAX_SCALE * M.MAX_SCALE
-    if #rects > 1 and best_area < max_area * 0.999 then
-        local cols, cols_gap = pack_shelves(rects, area, spacing, "x")
-        local rows, rows_gap = pack_shelves(rects, area, spacing, "y")
-        local cols_area, rows_area
-        cols, cols_area = polish_shelf(cols, rects, area, cols_gap)
-        rows, rows_area = polish_shelf(rows, rects, area, rows_gap)
-
-        local shelf, shelf_area = cols, cols_area
-        if rows and (not shelf
-            or rows_area > shelf_area * SHELF_TIE
-            or (shelf_area <= rows_area * SHELF_TIE
-                and displacement(rows, rects) < displacement(shelf, rects)))
+    -- Separating many windows takes longer than a frame, during which the
+    -- compositor is stopped, and leaves nothing recognisable of the layout.
+    local crowded = #rects > M.NATURAL_LIMIT
+    local placed = not crowded and natural(rects, area, spacing) or nil
+    if not placed or improvable(placed, rects) then
+        local shelf, shelf_area = shelves(rects, area, spacing)
+        if shelf and (not placed or any_overlap(placed)
+            or shelf_area > covered(placed) * SHELF_GAIN)
         then
-            shelf, shelf_area = rows, rows_area
-        end
-        if shelf and shelf_area > best_area * SHELF_GAIN then
             placed = shelf
         end
     end
+    placed = placed or natural(rects, area, spacing)
 
     for k, r in ipairs(placed) do
         local left, top = round(r.x), round(r.y)

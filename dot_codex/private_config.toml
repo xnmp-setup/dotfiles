@@ -1,4 +1,4 @@
-model_reasoning_effort = "medium"
+model_reasoning_effort = "xhigh"
 
 # Route sandbox-escalation approvals to the guardian reviewer agent instead of
 # stopping for a human. Only applies while approvals are interactive
@@ -7,6 +7,7 @@ model_reasoning_effort = "medium"
 # guardian_subagent. NB: the published docs' [auto_review] table form does not
 # parse in 0.145 — this key is top-level.
 approvals_reviewer = "auto_review"
+model = "gpt-6-luna"
 
 # Input-request toasts come from ~/.local/bin/agent-notify via the
 # PreToolUse/request_user_input hook in ~/.codex/hooks.json. Keep the legacy
@@ -26,10 +27,15 @@ terminal_title = ["thread"]
 # hardcoded to a full screen; keep inline mode so Ghostty scrollback (and the
 # Hyprland half-page routing in hypr/page_key_routing.lua) keeps working.
 fullscreen_transcript = false
+screen_reader_detection_done = true
 
 # Keep the transcript available without intercepting terminal scroll keys.
 [tui.keymap.global]
 open_transcript = "alt-t"
+
+[tui.model_availability_nux]
+"gpt-5.6-sol" = 4
+"gpt-6.1-sol" = 2
 
 # Lifecycle hooks are off by default; without this Codex silently ignores
 # ~/.codex/hooks.json (terminal tab status and input-request notifications).
@@ -44,9 +50,6 @@ trust_level = "trusted"
 
 [projects."/home/chong/.local/share/chezmoi"]
 trust_level = "trusted"
-
-[tui.model_availability_nux]
-"gpt-5.6-sol" = 4
 
 # Pre-trusted hashes for the hooks in ~/.codex/hooks.json, so a freshly
 # provisioned machine runs them without a trust prompt. Tracked here only
@@ -94,3 +97,9 @@ trusted_hash = "sha256:e94985131fd32938c219616130ca61158110d11a57c490ad17c11ff35
 command = "/home/chong/.local/bin/uvx"
 args = ["blender-mcp"]
 startup_timeout_sec = 60
+
+[mcp_servers.hue]
+# Local Philips Hue Bridge CLI/MCP server (~/.local/bin/hue). Safe when unpaired:
+# starts cleanly and prompts to run `hue pair` only if a tool is called.
+command = "hue"
+args = ["mcp"]

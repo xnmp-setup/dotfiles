@@ -1,0 +1,1656 @@
+#!/usr/bin/env python3
+"""Control Philips Hue lights via the local Hue Bridge CLIP API v2.
+
+Zero dependencies beyond the Python 3 standard library — works identically on
+NixOS, Arch, macOS, and WSL/Windows. Designed for shell scripts, keybindings,
+and AI agents (both via CLI `--json` output and the built-in `hue mcp` stdio
+server).
+
+Credentials live outside git in $XDG_CONFIG_HOME/hue/config.json (0600) and
+can also be supplied via HUE_BRIDGE_IP and HUE_APP_KEY environment variables.
+"""
+
+from __future__ import annotations
+
+import argparse
+import colorsys
+import json
+import math
+import os
+import socket
+import ssl
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from typing import Any
+
+VERSION = "0.1.0"
+
+EXIT_ERROR = 1
+EXIT_UNCONFIGURED = 2
+EXIT_UNREACHABLE = 3
+EXIT_ALL_OFF = 4
+EXIT_AUTH = 5
+
+DISCOVERY_URL = "https://discovery.meethue.com/"
+
+# Named RGB colors (hex without #).
+NAMED_RGB: dict[str, str] = {
+    "red": "ff1a1a",
+    "coral": "ff5c4d",
+    "orange": "ff6a00",
+    "amber": "ff9e00",
+    "gold": "ffc400",
+    "yellow": "ffe600",
+    "lime": "88ff00",
+    "green": "00e639",
+    "teal": "00d4aa",
+    "cyan": "00e5ff",
+    "sky": "33b5ff",
+    "blue": "1a5cff",
+    "indigo": "4b2eff",
+    "violet": "8c2eff",
+    "purple": "b233ff",
+    "magenta": "ff1aff",
+    "pink": "ff5ca8",
+    "white": "ffffff",
+}
+
+# Named white-temperature presets (Kelvin), using native color_temperature
+# rather than xy so Hue renders full-brightness white cleanly.
+NAMED_KELVIN: dict[str, int] = {
+    "candle": 2000,
+    "nightlight": 2000,
+    "relax": 2200,
+    "warm": 2700,
+    "soft": 3000,
+    "neutral": 3500,
+    "focus": 4200,
+    "cool": 4500,
+    "daylight": 5600,
+    "energize": 6500,
+}
+
+VALID_EFFECTS = (
+    "no_effect",
+    "prism",
+    "opal",
+    "glisten",
+    "sparkle",
+    "fire",
+    "candle",
+)
+
+
+class HueError(Exception):
+    def __init__(self, message: str, exit_code: int = EXIT_ERROR) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+# ---------------------------------------------------------------------------
+# Color math: sRGB hex -> CIE 1931 xy, with optional Hue gamut clamping
+# ---------------------------------------------------------------------------
+
+def parse_hex_rgb(value: str) -> tuple[int, int, int]:
+    s = value.strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        raise HueError(f"invalid hex color {value!r}; expected #RRGGBB or #RGB")
+    try:
+        return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    except ValueError as exc:
+        raise HueError(f"invalid hex color {value!r}; expected #RRGGBB") from exc
+
+
+def _srgb_to_linear(channel: float) -> float:
+    if channel <= 0.04045:
+        return channel / 12.92
+    return ((channel + 0.055) / 1.055) ** 2.4
+
+
+def rgb_to_xy(
+    r: int,
+    g: int,
+    b: int,
+    gamut: dict[str, dict[str, float]] | None = None,
+) -> tuple[float, float]:
+    rl = _srgb_to_linear(max(0, min(255, r)) / 255.0)
+    gl = _srgb_to_linear(max(0, min(255, g)) / 255.0)
+    bl = _srgb_to_linear(max(0, min(255, b)) / 255.0)
+
+    # Standard sRGB D65 -> CIE XYZ
+    x_val = 0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl
+    y_val = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl
+    z_val = 0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl
+
+    total = x_val + y_val + z_val
+    if total == 0:
+        px, py = 0.3127, 0.3290  # D65 white
+    else:
+        px, py = x_val / total, y_val / total
+
+    if gamut and all(k in gamut for k in ("red", "green", "blue")):
+        px, py = clamp_xy_to_gamut(
+            (px, py),
+            (gamut["red"]["x"], gamut["red"]["y"]),
+            (gamut["green"]["x"], gamut["green"]["y"]),
+            (gamut["blue"]["x"], gamut["blue"]["y"]),
+        )
+    else:
+        px = max(0.0, min(1.0, px))
+        py = max(0.0, min(1.0, py))
+    return round(px, 4), round(py, 4)
+
+
+def _cross(o: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _point_in_triangle(
+    p: tuple[float, float],
+    a: tuple[float, float],
+    b: tuple[float, float],
+    c: tuple[float, float],
+) -> bool:
+    d1 = _cross(p, a, b)
+    d2 = _cross(p, b, c)
+    d3 = _cross(p, c, a)
+    has_neg = (d1 < 0) or (d2 < 0) or (d3 < 0)
+    has_pos = (d1 > 0) or (d2 > 0) or (d3 > 0)
+    return not (has_neg and has_pos)
+
+
+def _closest_point_on_segment(
+    p: tuple[float, float],
+    a: tuple[float, float],
+    b: tuple[float, float],
+) -> tuple[float, float]:
+    abx, aby = b[0] - a[0], b[1] - a[1]
+    denom = abx * abx + aby * aby
+    if denom == 0:
+        return a
+    t = ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / denom
+    t = max(0.0, min(1.0, t))
+    return (a[0] + t * abx, a[1] + t * aby)
+
+
+def clamp_xy_to_gamut(
+    p: tuple[float, float],
+    red: tuple[float, float],
+    green: tuple[float, float],
+    blue: tuple[float, float],
+) -> tuple[float, float]:
+    if _point_in_triangle(p, red, green, blue):
+        return p
+    candidates = (
+        _closest_point_on_segment(p, red, green),
+        _closest_point_on_segment(p, green, blue),
+        _closest_point_on_segment(p, blue, red),
+    )
+    return min(candidates, key=lambda q: math.hypot(p[0] - q[0], p[1] - q[1]))
+
+
+THEME_SATURATION_EXPONENT = 3.0
+THEME_BRIGHTNESS_DARK = 25.0
+THEME_BRIGHTNESS_LIGHT = 25.0
+
+
+def saturate_for_led(
+    r: int,
+    g: int,
+    b: int,
+    exponent: float = THEME_SATURATION_EXPONENT,
+) -> tuple[int, int, int]:
+    """Deepen pastel UI accents for Hue LEDs while keeping hue and neutral greys.
+
+    Dark-theme UI accents are deliberately pastel so they read on dark screens,
+    which places raw CIE xy near white and fires all three LED channels at high
+    luminance. Lifting HSV saturation via `1 - (1 - s)^exponent` leaves pure
+    greys at 0, gently tints muted neutrals, and pulls pastels into rich LED
+    colours without shifting hue.
+    """
+    h, s, v = colorsys.rgb_to_hsv(
+        max(0, min(255, r)) / 255.0,
+        max(0, min(255, g)) / 255.0,
+        max(0, min(255, b)) / 255.0,
+    )
+    if s <= 0.0:
+        return r, g, b
+    s_out = 1.0 - (1.0 - s) ** exponent
+    ro, go, bo = colorsys.hsv_to_rgb(h, s_out, v)
+    return round(ro * 255), round(go * 255), round(bo * 255)
+
+
+def kelvin_to_mirek(kelvin: int, minimum: int = 153, maximum: int = 500) -> int:
+    if kelvin <= 0:
+        raise HueError(f"kelvin must be positive, got {kelvin}")
+    mirek = round(1_000_000 / kelvin)
+    return max(minimum, min(maximum, mirek))
+
+
+def mirek_to_kelvin(mirek: int | None) -> int | None:
+    if not mirek or mirek <= 0:
+        return None
+    return round(1_000_000 / mirek)
+
+
+# ---------------------------------------------------------------------------
+# Config management (stored outside git in XDG config dir, 0600 perms)
+# ---------------------------------------------------------------------------
+
+def default_config_path() -> str:
+    env_path = os.environ.get("HUE_CONFIG")
+    if env_path:
+        return os.path.expanduser(env_path)
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(xdg, "hue", "config.json")
+
+
+def load_config(path: str | None = None) -> dict[str, Any]:
+    cfg_path = os.path.expanduser(path) if path else default_config_path()
+    if not os.path.exists(cfg_path):
+        return {}
+    try:
+        with open(cfg_path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise HueError(f"config file {cfg_path} must contain a JSON object")
+        return data
+    except json.JSONDecodeError as exc:
+        raise HueError(f"invalid JSON in {cfg_path}: {exc}") from exc
+
+
+def save_config(data: dict[str, Any], path: str | None = None) -> str:
+    cfg_path = os.path.expanduser(path) if path else default_config_path()
+    parent = os.path.dirname(cfg_path)
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(parent, 0o700)
+    except OSError:
+        pass
+    fd, tmp_path = tempfile.mkstemp(prefix=".config.", dir=parent)
+    try:
+        os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp_path, cfg_path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    return cfg_path
+
+
+# ---------------------------------------------------------------------------
+# Hue CLIP API v2 client
+# ---------------------------------------------------------------------------
+
+def _unverified_ssl_context() -> ssl.SSLContext:
+    # Hue Bridges serve HTTPS with a self-signed cert whose CN is the bridge ID
+    # rather than its LAN IP.
+    return ssl._create_unverified_context()
+
+
+def discover_bridges(timeout: float = 5.0) -> list[dict[str, Any]]:
+    req = urllib.request.Request(
+        DISCOVERY_URL,
+        headers={"Accept": "application/json", "User-Agent": f"hue-cli/{VERSION}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as exc:
+        raise HueError(
+            f"bridge discovery failed ({exc.reason}); pass the bridge IP directly "
+            "(Hue app -> Settings -> Hue Bridges -> i)",
+            EXIT_UNREACHABLE,
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise HueError(f"unexpected discovery response: {exc}", EXIT_UNREACHABLE) from exc
+    if not isinstance(payload, list):
+        return []
+    return [b for b in payload if isinstance(b, dict) and b.get("internalipaddress")]
+
+
+class HueClient:
+    def __init__(
+        self,
+        bridge_ip: str | None,
+        app_key: str | None,
+        *,
+        base_url: str | None = None,
+        timeout: float = 6.0,
+    ) -> None:
+        self.bridge_ip = bridge_ip
+        self.app_key = app_key
+        self.timeout = timeout
+        if base_url:
+            self.base_url = base_url.rstrip("/")
+        elif bridge_ip:
+            if bridge_ip.startswith(("http://", "https://")):
+                self.base_url = bridge_ip.rstrip("/")
+            else:
+                self.base_url = f"https://{bridge_ip}"
+        else:
+            self.base_url = ""
+        self._ssl_ctx = _unverified_ssl_context()
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        auth: bool = True,
+    ) -> Any:
+        if not self.base_url:
+            raise HueError(
+                "Hue Bridge is not configured. Run `hue pair [BRIDGE_IP]` or set "
+                "HUE_BRIDGE_IP and HUE_APP_KEY.",
+                EXIT_UNCONFIGURED,
+            )
+        headers: dict[str, str] = {
+            "Accept": "application/json",
+            "User-Agent": f"hue-cli/{VERSION}",
+        }
+        if auth:
+            if not self.app_key:
+                raise HueError(
+                    "Hue app key is missing. Run `hue pair [BRIDGE_IP]` or set HUE_APP_KEY.",
+                    EXIT_UNCONFIGURED,
+                )
+            headers["hue-application-key"] = self.app_key
+
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        url = f"{self.base_url}{path}"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        ctx = self._ssl_ctx if url.startswith("https://") else None
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=ctx) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            detail = raw
+            try:
+                parsed = json.loads(raw)
+                errs = parsed.get("errors") if isinstance(parsed, dict) else None
+                if errs:
+                    detail = "; ".join(e.get("description", str(e)) for e in errs)
+            except Exception:
+                pass
+            if exc.code == 403:
+                raise HueError(
+                    f"Hue Bridge rejected credentials (HTTP 403): {detail}. "
+                    "Re-pair with `hue pair`.",
+                    EXIT_AUTH,
+                ) from exc
+            raise HueError(f"Hue Bridge HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            raise HueError(
+                f"Cannot reach Hue Bridge at {self.base_url}: {reason}. "
+                "Check that you are on the same LAN (and have network access if sandboxed).",
+                EXIT_UNREACHABLE,
+            ) from exc
+
+    def pair_once(self, devicetype: str) -> dict[str, Any]:
+        payload = {"devicetype": devicetype, "generateclientkey": True}
+        resp = self._request("POST", "/api", payload, auth=False)
+        if not isinstance(resp, list) or not resp:
+            raise HueError(f"unexpected pairing response: {resp!r}")
+        entry = resp[0]
+        if "error" in entry:
+            err = entry["error"]
+            return {"paired": False, "error_type": err.get("type"), "description": err.get("description", str(err))}
+        if "success" in entry:
+            return {"paired": True, "username": entry["success"]["username"], "clientkey": entry["success"].get("clientkey")}
+        raise HueError(f"unexpected pairing response: {entry!r}")
+
+    def get_resource(self, rtype: str) -> list[dict[str, Any]]:
+        resp = self._request("GET", f"/clip/v2/resource/{rtype}")
+        return resp.get("data", []) if isinstance(resp, dict) else []
+
+    def put_resource(self, rtype: str, rid: str, body: dict[str, Any]) -> dict[str, Any]:
+        resp = self._request("PUT", f"/clip/v2/resource/{rtype}/{rid}", body)
+        if isinstance(resp, dict) and resp.get("errors"):
+            msgs = "; ".join(e.get("description", str(e)) for e in resp["errors"])
+            raise HueError(f"Hue Bridge error: {msgs}")
+        return resp if isinstance(resp, dict) else {}
+
+    def snapshot(self) -> dict[str, Any]:
+        lights = self.get_resource("light")
+        rooms = self.get_resource("room")
+        zones = self.get_resource("zone")
+        grouped_lights = self.get_resource("grouped_light")
+        scenes = self.get_resource("scene")
+        return {
+            "lights": lights,
+            "rooms": rooms,
+            "zones": zones,
+            "grouped_lights": grouped_lights,
+            "scenes": scenes,
+        }
+
+
+def make_client(
+    args: argparse.Namespace,
+    *,
+    timeout: float = 6.0,
+) -> tuple[HueClient, dict[str, Any], str]:
+    cfg_path = getattr(args, "config", None) or default_config_path()
+    cfg = load_config(cfg_path)
+    base_url = os.environ.get("HUE_BASE_URL")
+    bridge_ip = getattr(args, "bridge", None) or os.environ.get("HUE_BRIDGE_IP") or cfg.get("bridge_ip")
+    app_key = getattr(args, "key", None) or os.environ.get("HUE_APP_KEY") or cfg.get("app_key")
+    return HueClient(bridge_ip, app_key, base_url=base_url, timeout=timeout), cfg, cfg_path
+
+
+# ---------------------------------------------------------------------------
+# Resource resolution & formatting
+# ---------------------------------------------------------------------------
+
+def _grouped_light_for(group: dict[str, Any]) -> str | None:
+    for svc in group.get("services", []):
+        if svc.get("rtype") == "grouped_light":
+            return svc.get("rid")
+    return None
+
+
+def summarize_light(light: dict[str, Any]) -> dict[str, Any]:
+    ct = light.get("color_temperature") or {}
+    mirek = ct.get("mirek")
+    color = light.get("color") or {}
+    xy = color.get("xy")
+    dim = light.get("dimming") or {}
+    eff = light.get("effects") or {}
+    return {
+        "id": light.get("id"),
+        "name": (light.get("metadata") or {}).get("name", ""),
+        "on": bool((light.get("on") or {}).get("on", False)),
+        "brightness": dim.get("brightness"),
+        "xy": xy,
+        "mirek": mirek,
+        "kelvin": mirek_to_kelvin(mirek),
+        "effect": eff.get("status"),
+    }
+
+
+def summarize_group(group: dict[str, Any], rtype: str, gl_by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    gl_id = _grouped_light_for(group)
+    gl = gl_by_id.get(gl_id or "", {})
+    return {
+        "id": group.get("id"),
+        "type": rtype,
+        "name": (group.get("metadata") or {}).get("name", ""),
+        "grouped_light_id": gl_id,
+        "on": bool((gl.get("on") or {}).get("on", False)) if gl else None,
+        "brightness": (gl.get("dimming") or {}).get("brightness") if gl else None,
+    }
+
+
+def summarize_scene(scene: dict[str, Any], group_names: dict[str, str]) -> dict[str, Any]:
+    grp = scene.get("group") or {}
+    grp_id = grp.get("rid", "")
+    return {
+        "id": scene.get("id"),
+        "name": (scene.get("metadata") or {}).get("name", ""),
+        "group_id": grp_id,
+        "group_name": group_names.get(grp_id, ""),
+    }
+
+
+def build_status(snap: dict[str, Any]) -> dict[str, Any]:
+    gl_by_id = {g["id"]: g for g in snap["grouped_lights"] if "id" in g}
+    group_names: dict[str, str] = {}
+    rooms = []
+    for r in snap["rooms"]:
+        group_names[r["id"]] = (r.get("metadata") or {}).get("name", "")
+        rooms.append(summarize_group(r, "room", gl_by_id))
+    zones = []
+    for z in snap["zones"]:
+        group_names[z["id"]] = (z.get("metadata") or {}).get("name", "")
+        zones.append(summarize_group(z, "zone", gl_by_id))
+    lights = [summarize_light(lt) for lt in snap["lights"]]
+    scenes = [summarize_scene(sc, group_names) for sc in snap["scenes"]]
+    return {"lights": lights, "rooms": rooms, "zones": zones, "scenes": scenes}
+
+
+def _match_by_name_or_id(items: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    q = query.strip().lower()
+    exact_id = [i for i in items if (i.get("id") or "").lower() == q]
+    if exact_id:
+        return exact_id
+    exact_name = [i for i in items if ((i.get("metadata") or {}).get("name") or "").lower() == q]
+    if exact_name:
+        return exact_name
+    return [i for i in items if q in ((i.get("metadata") or {}).get("name") or "").lower()]
+
+
+def resolve_target(
+    snap: dict[str, Any],
+    target: str | None,
+    *,
+    force_room: bool = False,
+    all_lights: bool = False,
+    default_target: str | None = None,
+) -> list[dict[str, Any]]:
+    """Resolve target to one or more actionable entries:
+    {'rtype': 'light'|'grouped_light', 'id': ..., 'name': ..., 'raw': ...}.
+    """
+    lights = snap["lights"]
+    groups = snap["rooms"] + snap["zones"]
+    gl_by_id = {g["id"]: g for g in snap["grouped_lights"] if "id" in g}
+
+    if all_lights or (target and target.strip().lower() == "all"):
+        if not lights:
+            raise HueError("no lights found on the Hue Bridge")
+        return [
+            {
+                "rtype": "light",
+                "id": lt["id"],
+                "name": (lt.get("metadata") or {}).get("name", lt["id"]),
+                "raw": lt,
+            }
+            for lt in lights
+        ]
+
+    effective = target or default_target
+    if not effective:
+        if len(lights) == 1:
+            lt = lights[0]
+            return [{
+                "rtype": "light",
+                "id": lt["id"],
+                "name": (lt.get("metadata") or {}).get("name", lt["id"]),
+                "raw": lt,
+            }]
+        names = [((lt.get("metadata") or {}).get("name") or lt["id"]) for lt in lights]
+        room_names = [((g.get("metadata") or {}).get("name") or g["id"]) for g in groups]
+        raise HueError(
+            "multiple lights found and no target specified. Pass a target name/ID, "
+            "--all, or set a default with `hue config default <name>`.\n"
+            f"Lights: {', '.join(names) or '(none)'}\n"
+            f"Rooms/Zones: {', '.join(room_names) or '(none)'}"
+        )
+
+    def _from_group(g: dict[str, Any]) -> dict[str, Any]:
+        gl_id = _grouped_light_for(g)
+        if not gl_id:
+            raise HueError(f"group {(g.get('metadata') or {}).get('name')!r} has no grouped_light service")
+        return {
+            "rtype": "grouped_light",
+            "id": gl_id,
+            "name": (g.get("metadata") or {}).get("name", gl_id),
+            "raw": gl_by_id.get(gl_id, {}),
+        }
+
+    if force_room:
+        matches = _match_by_name_or_id(groups, effective)
+        if len(matches) == 1:
+            return [_from_group(matches[0])]
+        if len(matches) > 1:
+            names = [((m.get("metadata") or {}).get("name") or m["id"]) for m in matches]
+            raise HueError(f"ambiguous room/zone {effective!r}; matches: {', '.join(names)}")
+        raise HueError(f"no room or zone matching {effective!r}")
+
+    light_matches = _match_by_name_or_id(lights, effective)
+    if len(light_matches) == 1:
+        lt = light_matches[0]
+        return [{
+            "rtype": "light",
+            "id": lt["id"],
+            "name": (lt.get("metadata") or {}).get("name", lt["id"]),
+            "raw": lt,
+        }]
+    if len(light_matches) > 1:
+        names = [((m.get("metadata") or {}).get("name") or m["id"]) for m in light_matches]
+        raise HueError(f"ambiguous light {effective!r}; matches: {', '.join(names)}")
+
+    group_matches = _match_by_name_or_id(groups, effective)
+    if len(group_matches) == 1:
+        return [_from_group(group_matches[0])]
+    if len(group_matches) > 1:
+        names = [((m.get("metadata") or {}).get("name") or m["id"]) for m in group_matches]
+        raise HueError(f"ambiguous room/zone {effective!r}; matches: {', '.join(names)}")
+
+    names = [((lt.get("metadata") or {}).get("name") or lt["id"]) for lt in lights]
+    room_names = [((g.get("metadata") or {}).get("name") or g["id"]) for g in groups]
+    raise HueError(
+        f"no light, room, or zone matching {effective!r}.\n"
+        f"Lights: {', '.join(names) or '(none)'}\n"
+        f"Rooms/Zones: {', '.join(room_names) or '(none)'}"
+    )
+
+
+def build_state_payload(
+    *,
+    raw_resource: dict[str, Any],
+    on: bool | None = None,
+    keep_power: bool = False,
+    brightness: float | None = None,
+    dim_delta: float | None = None,
+    hex_color: str | None = None,
+    color_name: str | None = None,
+    kelvin: int | None = None,
+    mirek: int | None = None,
+    transition_ms: int | None = None,
+    effect: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+
+    if hex_color and color_name:
+        raise HueError("specify either --hex or --color, not both")
+    if kelvin is not None and mirek is not None:
+        raise HueError("specify either --kelvin or --mirek, not both")
+
+    # Resolve named color into hex or Kelvin preset.
+    resolved_hex = hex_color
+    resolved_kelvin = kelvin
+    if color_name:
+        cname = color_name.strip().lower()
+        if cname.startswith("#") or (len(cname) in (3, 6) and all(c in "0123456789abcdef" for c in cname)):
+            resolved_hex = cname
+        elif cname in NAMED_KELVIN:
+            if resolved_kelvin is None and mirek is None:
+                resolved_kelvin = NAMED_KELVIN[cname]
+            if cname == "nightlight" and brightness is None:
+                brightness = 10.0
+            elif cname == "relax" and brightness is None:
+                brightness = 55.0
+            elif cname == "focus" and brightness is None:
+                brightness = 85.0
+        elif cname in NAMED_RGB:
+            resolved_hex = NAMED_RGB[cname]
+        else:
+            known = sorted(list(NAMED_RGB.keys()) + list(NAMED_KELVIN.keys()))
+            raise HueError(f"unknown color {color_name!r}; known names: {', '.join(known)} (or use #RRGGBB)")
+
+    if resolved_hex and (resolved_kelvin is not None or mirek is not None):
+        raise HueError("specify either a color (--hex/--color) or a temperature (--kelvin/--mirek), not both")
+
+    changing_appearance = any(
+        v is not None for v in (brightness, dim_delta, resolved_hex, resolved_kelvin, mirek, effect)
+    )
+
+    if on is not None:
+        payload["on"] = {"on": on}
+    elif changing_appearance and not keep_power:
+        payload["on"] = {"on": True}
+
+    if brightness is not None:
+        if not (0.0 <= brightness <= 100.0):
+            raise HueError(f"brightness must be 0..100, got {brightness}")
+        payload["dimming"] = {"brightness": round(float(brightness), 2)}
+
+    if dim_delta is not None:
+        if dim_delta == 0:
+            pass
+        else:
+            payload["dimming_delta"] = {
+                "action": "up" if dim_delta > 0 else "down",
+                "brightness_delta": round(min(100.0, abs(float(dim_delta))), 2),
+            }
+
+    if resolved_hex:
+        r, g, b = parse_hex_rgb(resolved_hex)
+        gamut = (raw_resource.get("color") or {}).get("gamut")
+        x, y = rgb_to_xy(r, g, b, gamut)
+        payload["color"] = {"xy": {"x": x, "y": y}}
+
+    if resolved_kelvin is not None or mirek is not None:
+        schema = (raw_resource.get("color_temperature") or {}).get("mirek_schema") or {}
+        m_min = int(schema.get("mirek_minimum", 153))
+        m_max = int(schema.get("mirek_maximum", 500))
+        if resolved_kelvin is not None:
+            m_val = kelvin_to_mirek(resolved_kelvin, m_min, m_max)
+        else:
+            m_val = max(m_min, min(m_max, int(mirek)))  # type: ignore[arg-type]
+        payload["color_temperature"] = {"mirek": m_val}
+
+    if effect is not None:
+        eff = effect.strip().lower()
+        if eff in ("none", "off"):
+            eff = "no_effect"
+        if eff not in VALID_EFFECTS:
+            raise HueError(f"unknown effect {effect!r}; choose from: {', '.join(VALID_EFFECTS)}")
+        payload["effects"] = {"effect": eff}
+
+    if transition_ms is not None:
+        if transition_ms < 0:
+            raise HueError("transition must be >= 0 ms")
+        payload["dynamics"] = {"duration": int(transition_ms)}
+
+    if not payload:
+        raise HueError("nothing to change (pass --on/--off/--brightness/--hex/--color/--kelvin/--effect)")
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# High-level actions (shared by CLI and MCP server)
+# ---------------------------------------------------------------------------
+
+def action_status(client: HueClient) -> dict[str, Any]:
+    return build_status(client.snapshot())
+
+
+def action_set(
+    client: HueClient,
+    cfg: dict[str, Any],
+    *,
+    target: str | None = None,
+    force_room: bool = False,
+    all_lights: bool = False,
+    on: bool | None = None,
+    keep_power: bool = False,
+    brightness: float | None = None,
+    dim_delta: float | None = None,
+    hex_color: str | None = None,
+    color_name: str | None = None,
+    kelvin: int | None = None,
+    mirek: int | None = None,
+    transition_ms: int | None = None,
+    effect: str | None = None,
+) -> dict[str, Any]:
+    snap = client.snapshot()
+    resolved = resolve_target(
+        snap,
+        target,
+        force_room=force_room,
+        all_lights=all_lights,
+        default_target=cfg.get("default_target"),
+    )
+    results = []
+    for item in resolved:
+        payload = build_state_payload(
+            raw_resource=item["raw"],
+            on=on,
+            keep_power=keep_power,
+            brightness=brightness,
+            dim_delta=dim_delta,
+            hex_color=hex_color,
+            color_name=color_name,
+            kelvin=kelvin,
+            mirek=mirek,
+            transition_ms=transition_ms,
+            effect=effect,
+        )
+        client.put_resource(item["rtype"], item["id"], payload)
+        results.append({"type": item["rtype"], "id": item["id"], "name": item["name"], "applied": payload})
+    return {"updated": results}
+
+
+def action_toggle(
+    client: HueClient,
+    cfg: dict[str, Any],
+    *,
+    target: str | None = None,
+    force_room: bool = False,
+    all_lights: bool = False,
+    transition_ms: int | None = None,
+) -> dict[str, Any]:
+    snap = client.snapshot()
+    resolved = resolve_target(
+        snap,
+        target,
+        force_room=force_room,
+        all_lights=all_lights,
+        default_target=cfg.get("default_target"),
+    )
+    # If targeting multiple lights (--all), turn off if any is on, else turn on.
+    any_on = any(bool((item["raw"].get("on") or {}).get("on", False)) for item in resolved)
+    new_state = not any_on
+    results = []
+    for item in resolved:
+        payload: dict[str, Any] = {"on": {"on": new_state}}
+        if transition_ms is not None:
+            payload["dynamics"] = {"duration": int(transition_ms)}
+        client.put_resource(item["rtype"], item["id"], payload)
+        results.append({"type": item["rtype"], "id": item["id"], "name": item["name"], "on": new_state})
+    return {"toggled": results}
+
+
+def action_scene(
+    client: HueClient,
+    *,
+    scene_query: str | None = None,
+    room_query: str | None = None,
+    brightness: float | None = None,
+    duration_ms: int | None = None,
+    dynamic: bool = False,
+) -> dict[str, Any]:
+    snap = client.snapshot()
+    groups = snap["rooms"] + snap["zones"]
+    group_names = {g["id"]: (g.get("metadata") or {}).get("name", "") for g in groups}
+    scenes = snap["scenes"]
+
+    if room_query:
+        matched_groups = _match_by_name_or_id(groups, room_query)
+        if not matched_groups:
+            raise HueError(f"no room or zone matching {room_query!r}")
+        allowed_ids = {g["id"] for g in matched_groups}
+        scenes = [s for s in scenes if (s.get("group") or {}).get("rid") in allowed_ids]
+
+    if not scene_query:
+        return {"scenes": [summarize_scene(s, group_names) for s in scenes]}
+
+    matches = _match_by_name_or_id(scenes, scene_query)
+    if not matches:
+        avail = sorted({(s.get("metadata") or {}).get("name", "") for s in scenes})
+        raise HueError(f"no scene matching {scene_query!r}; available: {', '.join(avail) or '(none)'}")
+    if len(matches) > 1:
+        desc = [
+            f"{(s.get('metadata') or {}).get('name', s['id'])} ({group_names.get((s.get('group') or {}).get('rid', ''), '?')})"
+            for s in matches
+        ]
+        raise HueError(f"ambiguous scene {scene_query!r}; specify --room. Matches: {', '.join(desc)}")
+
+    sc = matches[0]
+    recall: dict[str, Any] = {"action": "dynamic_palette" if dynamic else "active"}
+    if brightness is not None:
+        if not (0.0 <= brightness <= 100.0):
+            raise HueError(f"brightness must be 0..100, got {brightness}")
+        recall["dimming"] = {"brightness": round(float(brightness), 2)}
+    if duration_ms is not None:
+        recall["duration"] = int(duration_ms)
+
+    client.put_resource("scene", sc["id"], {"recall": recall})
+    return {
+        "recalled": {
+            "id": sc["id"],
+            "name": (sc.get("metadata") or {}).get("name", ""),
+            "group": group_names.get((sc.get("group") or {}).get("rid", ""), ""),
+            "recall": recall,
+        }
+    }
+
+
+def is_light_bar(light: dict[str, Any]) -> bool:
+    """Return True if a Hue light resource is a Hue Play light bar."""
+    meta = light.get("metadata") or {}
+    archetype = (meta.get("archetype") or "").strip().lower()
+    if archetype == "hue_play":
+        return True
+    if not archetype:
+        name = (meta.get("name") or "").strip().lower()
+        return "hue play" in name or "light bar" in name
+    return False
+
+
+def action_theme(
+    client: HueClient,
+    cfg: dict[str, Any],
+    *,
+    hex_color: str,
+    mode: str = "dark",
+    brightness: float | None = None,
+    keep_brightness: bool = False,
+    raw_color: bool = False,
+    transition_ms: int = 400,
+    turn_on: bool = False,
+) -> dict[str, Any]:
+    """Apply a theme hex colour to Hue Play light bars (or cfg['theme_targets']).
+
+    Deepens pastel UI accents via `saturate_for_led` (unless raw_color=True),
+    sets brightness to 25% by default (overridable via config or
+    --brightness/--keep-brightness), and leaves lights that are powered off
+    untouched unless turn_on=True. Raises HueError with EXIT_UNREACHABLE (3)
+    when unconfigured/unreachable or no light bars exist, and EXIT_ALL_OFF (4)
+    when light bars exist but all are turned off.
+    """
+    r, g, b = parse_hex_rgb(hex_color)
+    norm = f"{r:02x}{g:02x}{b:02x}"
+    led_r, led_g, led_b = (r, g, b) if raw_color else saturate_for_led(r, g, b)
+
+    target_brightness: float | None = None
+    if not keep_brightness:
+        if brightness is not None:
+            target_brightness = float(brightness)
+        else:
+            mode_key = f"theme_brightness_{mode}"
+            if mode_key in cfg:
+                val = cfg[mode_key]
+                target_brightness = None if val is None else float(val)
+            elif "theme_brightness" in cfg:
+                val = cfg["theme_brightness"]
+                target_brightness = None if val is None else float(val)
+            else:
+                target_brightness = (
+                    THEME_BRIGHTNESS_LIGHT if mode == "light" else THEME_BRIGHTNESS_DARK
+                )
+        if target_brightness is not None and not (0.0 <= target_brightness <= 100.0):
+            raise HueError(f"brightness must be 0..100, got {target_brightness}")
+
+    if not client.base_url or not client.app_key:
+        raise HueError("Hue Bridge is not configured", EXIT_UNREACHABLE)
+
+    lights = client.get_resource("light")
+    custom_targets = cfg.get("theme_targets")
+    if isinstance(custom_targets, list) and custom_targets:
+        matched: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for q in custom_targets:
+            for lt in _match_by_name_or_id(lights, str(q)):
+                if lt["id"] not in seen:
+                    seen.add(lt["id"])
+                    matched.append(lt)
+    else:
+        matched = [lt for lt in lights if is_light_bar(lt)]
+
+    if not matched:
+        raise HueError("no Hue light bars found on bridge", EXIT_UNREACHABLE)
+
+    updated: list[dict[str, Any]] = []
+    skipped_off: list[str] = []
+    for lt in matched:
+        name = (lt.get("metadata") or {}).get("name", lt["id"])
+        is_on = bool((lt.get("on") or {}).get("on", False))
+        if not is_on and not turn_on:
+            skipped_off.append(name)
+            continue
+        gamut = (lt.get("color") or {}).get("gamut")
+        x, y = rgb_to_xy(led_r, led_g, led_b, gamut)
+        payload: dict[str, Any] = {
+            "color": {"xy": {"x": x, "y": y}},
+        }
+        if target_brightness is not None:
+            payload["dimming"] = {"brightness": round(target_brightness, 2)}
+        if transition_ms >= 0:
+            payload["dynamics"] = {"duration": int(transition_ms)}
+        if turn_on and not is_on:
+            payload["on"] = {"on": True}
+        client.put_resource("light", lt["id"], payload)
+        updated.append({"id": lt["id"], "name": name, "xy": {"x": x, "y": y}})
+
+    if not updated:
+        raise HueError("Hue light bars are off", EXIT_ALL_OFF)
+
+    return {
+        "hex": f"#{norm}",
+        "led_hex": f"#{led_r:02x}{led_g:02x}{led_b:02x}",
+        "brightness": target_brightness,
+        "updated": updated,
+        "skipped_off": skipped_off,
+    }
+
+
+def action_flash(
+    client: HueClient,
+    cfg: dict[str, Any],
+    *,
+    target: str | None = None,
+    force_room: bool = False,
+    all_lights: bool = False,
+    hex_color: str | None = None,
+    color_name: str | None = None,
+    duration_ms: int = 3000,
+) -> dict[str, Any]:
+    snap = client.snapshot()
+    resolved = resolve_target(
+        snap,
+        target,
+        force_room=force_room,
+        all_lights=all_lights,
+        default_target=cfg.get("default_target"),
+    )
+    resolved_hex = hex_color
+    if color_name and not resolved_hex:
+        cname = color_name.strip().lower()
+        if cname in NAMED_RGB:
+            resolved_hex = NAMED_RGB[cname]
+        elif cname.startswith("#") or len(cname) in (3, 6):
+            resolved_hex = cname
+        else:
+            raise HueError(f"unknown flash color {color_name!r}")
+
+    results = []
+    for item in resolved:
+        mode = "breathe"
+        if resolved_hex and item["rtype"] == "light":
+            r, g, b = parse_hex_rgb(resolved_hex)
+            gamut = (item["raw"].get("color") or {}).get("gamut")
+            x, y = rgb_to_xy(r, g, b, gamut)
+            sig_payload = {
+                "signaling": {
+                    "signal": "on_off_color",
+                    "duration": max(1000, int(duration_ms)),
+                    "colors": [{"xy": {"x": x, "y": y}}],
+                }
+            }
+            try:
+                client.put_resource(item["rtype"], item["id"], sig_payload)
+                mode = "on_off_color"
+            except HueError:
+                client.put_resource(item["rtype"], item["id"], {"alert": {"action": "breathe"}})
+        else:
+            client.put_resource(item["rtype"], item["id"], {"alert": {"action": "breathe"}})
+        results.append({"type": item["rtype"], "id": item["id"], "name": item["name"], "mode": mode})
+    return {"flashed": results}
+
+
+# ---------------------------------------------------------------------------
+# Built-in MCP (Model Context Protocol) JSON-RPC 2.0 stdio server
+# ---------------------------------------------------------------------------
+
+MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "hue_status",
+        "description": "List Philips Hue lights, rooms, zones, and scenes with their current power, brightness, color, and color temperature.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hue_set",
+        "description": "Control a Philips Hue light, room, zone, or all lights. Supports power, brightness (0-100), relative dimming, hex/named color, Kelvin color temperature, transition duration, and dynamic effects.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Light, room, or zone name/ID (or 'all'). Optional if a default target is set or only one light exists."},
+                "room": {"type": "boolean", "description": "Match target strictly as a room or zone."},
+                "all": {"type": "boolean", "description": "Apply to all lights."},
+                "on": {"type": "boolean", "description": "Turn power on (true) or off (false). Automatically set to true when changing brightness/color/temperature unless explicitly false."},
+                "brightness": {"type": "number", "minimum": 0, "maximum": 100, "description": "Brightness percentage (0-100)."},
+                "dim_delta": {"type": "number", "minimum": -100, "maximum": 100, "description": "Relative brightness change (e.g. +20 or -15)."},
+                "hex": {"type": "string", "description": "RGB hex color such as '#FF5500'."},
+                "color": {"type": "string", "description": "Named color or white preset (e.g. 'red', 'blue', 'purple', 'warm', 'cool', 'daylight', 'relax', 'focus', 'nightlight')."},
+                "kelvin": {"type": "integer", "minimum": 2000, "maximum": 6500, "description": "White color temperature in Kelvin (2000 warm .. 6500 cool)."},
+                "transition_ms": {"type": "integer", "minimum": 0, "description": "Transition duration in milliseconds."},
+                "effect": {"type": "string", "enum": list(VALID_EFFECTS), "description": "Hue lighting effect."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hue_toggle",
+        "description": "Toggle a Philips Hue light, room, or all lights on/off.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Light, room, or zone name/ID (or 'all')."},
+                "room": {"type": "boolean", "description": "Match target strictly as a room or zone."},
+                "all": {"type": "boolean", "description": "Toggle all lights."},
+                "transition_ms": {"type": "integer", "minimum": 0, "description": "Transition duration in milliseconds."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hue_scene",
+        "description": "Activate a Philips Hue scene by name or ID (or list available scenes when scene is omitted).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scene": {"type": "string", "description": "Scene name or ID. Omit to list scenes."},
+                "room": {"type": "string", "description": "Optional room/zone name to disambiguate scenes."},
+                "brightness": {"type": "number", "minimum": 0, "maximum": 100, "description": "Optional brightness override."},
+                "duration_ms": {"type": "integer", "minimum": 0, "description": "Optional transition duration in ms."},
+                "dynamic": {"type": "boolean", "description": "Play dynamic palette if supported."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hue_flash",
+        "description": "Flash/breathe a Philips Hue light (optionally in a specific color) as a visual notification or signal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Light, room, or zone name/ID (or 'all')."},
+                "room": {"type": "boolean", "description": "Match target strictly as a room or zone."},
+                "all": {"type": "boolean", "description": "Flash all lights."},
+                "color": {"type": "string", "description": "Optional named color (e.g. 'green', 'red', 'cyan')."},
+                "hex": {"type": "string", "description": "Optional RGB hex color (e.g. '#00FF00')."},
+                "duration_ms": {"type": "integer", "minimum": 1000, "description": "Signal duration in ms (default 3000)."},
+            },
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+def _mcp_dispatch_tool(name: str, arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    client, cfg, _ = make_client(args)
+    if name == "hue_status":
+        return action_status(client)
+    if name == "hue_set":
+        return action_set(
+            client,
+            cfg,
+            target=arguments.get("target"),
+            force_room=bool(arguments.get("room", False)),
+            all_lights=bool(arguments.get("all", False)),
+            on=arguments.get("on"),
+            brightness=arguments.get("brightness"),
+            dim_delta=arguments.get("dim_delta"),
+            hex_color=arguments.get("hex"),
+            color_name=arguments.get("color"),
+            kelvin=arguments.get("kelvin"),
+            transition_ms=arguments.get("transition_ms"),
+            effect=arguments.get("effect"),
+        )
+    if name == "hue_toggle":
+        return action_toggle(
+            client,
+            cfg,
+            target=arguments.get("target"),
+            force_room=bool(arguments.get("room", False)),
+            all_lights=bool(arguments.get("all", False)),
+            transition_ms=arguments.get("transition_ms"),
+        )
+    if name == "hue_scene":
+        return action_scene(
+            client,
+            scene_query=arguments.get("scene"),
+            room_query=arguments.get("room"),
+            brightness=arguments.get("brightness"),
+            duration_ms=arguments.get("duration_ms"),
+            dynamic=bool(arguments.get("dynamic", False)),
+        )
+    if name == "hue_flash":
+        return action_flash(
+            client,
+            cfg,
+            target=arguments.get("target"),
+            force_room=bool(arguments.get("room", False)),
+            all_lights=bool(arguments.get("all", False)),
+            hex_color=arguments.get("hex"),
+            color_name=arguments.get("color"),
+            duration_ms=int(arguments.get("duration_ms", 3000)),
+        )
+    raise HueError(f"unknown tool: {name}")
+
+
+def run_mcp_server(args: argparse.Namespace) -> int:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError as exc:
+            resp = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            }
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
+            continue
+
+        msg_id = msg.get("id")
+        method = msg.get("method")
+        params = msg.get("params") or {}
+
+        # Notifications (no id) require no response.
+        if msg_id is None:
+            continue
+
+        if method == "initialize":
+            proto = params.get("protocolVersion") or "2024-11-05"
+            result: Any = {
+                "protocolVersion": proto,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "hue", "version": VERSION},
+            }
+            resp = {"jsonrpc": "2.0", "id": msg_id, "result": result}
+        elif method == "ping":
+            resp = {"jsonrpc": "2.0", "id": msg_id, "result": {}}
+        elif method == "tools/list":
+            resp = {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": MCP_TOOLS}}
+        elif method == "tools/call":
+            tool_name = params.get("name", "")
+            tool_args = params.get("arguments") or {}
+            try:
+                out = _mcp_dispatch_tool(tool_name, tool_args, args)
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(out, indent=2)}],
+                        "isError": False,
+                    },
+                }
+            except Exception as exc:
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {
+                        "content": [{"type": "text", "text": str(exc)}],
+                        "isError": True,
+                    },
+                }
+        else:
+            resp = {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            }
+
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Human-readable CLI printing
+# ---------------------------------------------------------------------------
+
+def _emit(data: dict[str, Any], as_json: bool, human_fn: Any) -> None:
+    if as_json:
+        print(json.dumps(data, indent=2))
+    else:
+        human_fn(data)
+
+
+def _print_status(data: dict[str, Any]) -> None:
+    lights = data.get("lights", [])
+    rooms = data.get("rooms", [])
+    zones = data.get("zones", [])
+    scenes = data.get("scenes", [])
+
+    print("Lights:")
+    if not lights:
+        print("  (none)")
+    for lt in lights:
+        state = "ON " if lt["on"] else "OFF"
+        parts = [state]
+        if lt.get("brightness") is not None:
+            parts.append(f"{lt['brightness']:.0f}%")
+        if lt.get("kelvin"):
+            parts.append(f"{lt['kelvin']}K")
+        elif lt.get("xy"):
+            parts.append(f"xy=({lt['xy']['x']:.3f},{lt['xy']['y']:.3f})")
+        if lt.get("effect") and lt["effect"] != "no_effect":
+            parts.append(f"effect={lt['effect']}")
+        print(f"  {lt['name']:<28} {'  '.join(parts):<28} [{lt['id']}]")
+
+    if rooms or zones:
+        print("\nRooms / Zones:")
+        for g in rooms + zones:
+            state = "ON " if g["on"] else ("OFF" if g["on"] is False else "?")
+            bri = f" {g['brightness']:.0f}%" if g.get("brightness") is not None else ""
+            print(f"  {g['name']:<28} ({g['type']}) {state}{bri}")
+
+    if scenes:
+        print(f"\nScenes ({len(scenes)}): run `hue scene` to list all")
+
+
+# ---------------------------------------------------------------------------
+# CLI subcommands
+# ---------------------------------------------------------------------------
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    bridges = discover_bridges()
+    if args.json:
+        print(json.dumps({"bridges": bridges}, indent=2))
+        return 0
+    if not bridges:
+        print("No Philips Hue Bridges found via discovery.meethue.com.")
+        print("Tip: Find the IP in the Hue mobile app -> Settings -> Hue Bridges -> i")
+        return 1
+    for b in bridges:
+        print(f"{b['internalipaddress']}  id={b.get('id', '?')}")
+    return 0
+
+
+def cmd_pair(args: argparse.Namespace) -> int:
+    cfg_path = args.config or default_config_path()
+    bridge_ip = args.bridge_ip or args.bridge or os.environ.get("HUE_BRIDGE_IP")
+    base_url = os.environ.get("HUE_BASE_URL")
+    if not bridge_ip and not base_url:
+        bridges = discover_bridges()
+        if not bridges:
+            raise HueError(
+                "no bridge discovered automatically; pass the IP explicitly: `hue pair <BRIDGE_IP>` "
+                "(Hue app -> Settings -> Hue Bridges -> i)",
+                EXIT_UNREACHABLE,
+            )
+        bridge_ip = bridges[0]["internalipaddress"]
+        if not args.json:
+            print(f"Discovered Hue Bridge at {bridge_ip}")
+
+    client = HueClient(bridge_ip, None, base_url=base_url)
+    host = socket.gethostname()[:19] or "cli"
+    devicetype = args.device_name or f"hue_cli#{host}"
+
+    deadline = time.monotonic() + (0 if args.no_wait else max(1, args.timeout))
+    notified = False
+    while True:
+        res = client.pair_once(devicetype)
+        if res["paired"]:
+            cfg = load_config(cfg_path)
+            cfg["bridge_ip"] = bridge_ip or base_url
+            cfg["app_key"] = res["username"]
+            saved = save_config(cfg, cfg_path)
+            out = {"paired": True, "bridge_ip": cfg["bridge_ip"], "config": saved}
+            _emit(out, args.json, lambda d: print(f"Paired with {d['bridge_ip']}. Saved credentials to {d['config']}"))
+            return 0
+        if res.get("error_type") != 101:
+            raise HueError(f"pairing failed: {res.get('description')}")
+        if time.monotonic() >= deadline:
+            raise HueError(
+                "link button was not pressed in time. Press the round button on top of the "
+                "Hue Bridge and run `hue pair` again."
+            )
+        if not notified and not args.json:
+            print("Press the physical link button on top of your Philips Hue Bridge...", flush=True)
+            notified = True
+        time.sleep(1.5)
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    cfg_path = args.config or default_config_path()
+    cfg = load_config(cfg_path)
+    action = args.config_action or "show"
+
+    if action == "default":
+        if not args.value:
+            raise HueError("usage: hue config default <light-or-room-name>")
+        cfg["default_target"] = args.value
+        save_config(cfg, cfg_path)
+        _emit({"default_target": args.value, "config": cfg_path}, args.json, lambda d: print(f"Default target set to {d['default_target']!r}"))
+        return 0
+    if action == "clear-default":
+        cfg.pop("default_target", None)
+        save_config(cfg, cfg_path)
+        _emit({"default_target": None, "config": cfg_path}, args.json, lambda _: print("Cleared default target"))
+        return 0
+    if action == "show":
+        shown = dict(cfg)
+        if "app_key" in shown and not args.show_key:
+            k = str(shown["app_key"])
+            shown["app_key"] = f"{k[:4]}...{k[-4:]}" if len(k) > 8 else "****"
+        out = {"path": cfg_path, "exists": os.path.exists(cfg_path), "config": shown}
+        _emit(out, args.json, lambda d: print(json.dumps(d, indent=2)))
+        return 0
+    raise HueError(f"unknown config action {action!r}")
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    client, _, _ = make_client(args)
+    data = action_status(client)
+    _emit(data, args.json, _print_status)
+    return 0
+
+
+def cmd_power(args: argparse.Namespace, state: bool) -> int:
+    client, cfg, _ = make_client(args)
+    data = action_set(
+        client,
+        cfg,
+        target=args.target,
+        force_room=args.room,
+        all_lights=args.all,
+        on=state,
+        brightness=getattr(args, "brightness", None),
+        hex_color=getattr(args, "hex", None),
+        color_name=getattr(args, "color", None),
+        kelvin=getattr(args, "kelvin", None),
+        mirek=getattr(args, "mirek", None),
+        transition_ms=args.transition,
+        effect=getattr(args, "effect", None),
+    )
+    verb = "on" if state else "off"
+    _emit(
+        data,
+        args.json,
+        lambda d: [print(f"{u['name']}: {verb}") for u in d["updated"]],
+    )
+    return 0
+
+
+def cmd_toggle(args: argparse.Namespace) -> int:
+    client, cfg, _ = make_client(args)
+    data = action_toggle(
+        client,
+        cfg,
+        target=args.target,
+        force_room=args.room,
+        all_lights=args.all,
+        transition_ms=args.transition,
+    )
+    _emit(
+        data,
+        args.json,
+        lambda d: [print(f"{u['name']}: {'on' if u['on'] else 'off'}") for u in d["toggled"]],
+    )
+    return 0
+
+
+def cmd_set(args: argparse.Namespace) -> int:
+    client, cfg, _ = make_client(args)
+    on_flag: bool | None = None
+    if args.on:
+        on_flag = True
+    elif args.off:
+        on_flag = False
+    data = action_set(
+        client,
+        cfg,
+        target=args.target,
+        force_room=args.room,
+        all_lights=args.all,
+        on=on_flag,
+        keep_power=args.keep_power,
+        brightness=args.brightness,
+        dim_delta=args.dim,
+        hex_color=args.hex,
+        color_name=args.color,
+        kelvin=args.kelvin,
+        mirek=args.mirek,
+        transition_ms=args.transition,
+        effect=args.effect,
+    )
+    _emit(
+        data,
+        args.json,
+        lambda d: [print(f"{u['name']}: updated ({', '.join(u['applied'].keys())})") for u in d["updated"]],
+    )
+    return 0
+
+
+def cmd_scene(args: argparse.Namespace) -> int:
+    client, _, _ = make_client(args)
+    data = action_scene(
+        client,
+        scene_query=args.scene,
+        room_query=args.room,
+        brightness=args.brightness,
+        duration_ms=args.duration,
+        dynamic=args.dynamic,
+    )
+    def _human(d: dict[str, Any]) -> None:
+        if "scenes" in d:
+            if not d["scenes"]:
+                print("(no scenes)")
+            for sc in d["scenes"]:
+                grp = f" ({sc['group_name']})" if sc.get("group_name") else ""
+                print(f"  {sc['name']}{grp:<24} [{sc['id']}]")
+        else:
+            r = d["recalled"]
+            print(f"Scene activated: {r['name']} ({r['group']})")
+    _emit(data, args.json, _human)
+    return 0
+
+
+def cmd_theme(args: argparse.Namespace) -> int:
+    timeout = max(0.5, float(args.timeout))
+    client, cfg, _ = make_client(args, timeout=timeout)
+    data = action_theme(
+        client,
+        cfg,
+        hex_color=args.hex_color,
+        mode=args.mode,
+        brightness=args.brightness,
+        keep_brightness=args.keep_brightness,
+        raw_color=args.raw,
+        transition_ms=args.transition,
+        turn_on=args.turn_on,
+    )
+    _emit(
+        data,
+        args.json,
+        lambda d: print(", ".join(u["name"] for u in d["updated"])),
+    )
+    return 0
+
+
+def cmd_flash(args: argparse.Namespace) -> int:
+    client, cfg, _ = make_client(args)
+    data = action_flash(
+        client,
+        cfg,
+        target=args.target,
+        force_room=args.room,
+        all_lights=args.all,
+        hex_color=args.hex,
+        color_name=args.color,
+        duration_ms=args.duration,
+    )
+    _emit(
+        data,
+        args.json,
+        lambda d: [print(f"{u['name']}: flashed ({u['mode']})") for u in d["flashed"]],
+    )
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Argument parser
+# ---------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output machine-readable JSON")
+    common.add_argument("--bridge", default=argparse.SUPPRESS, help="Override Hue Bridge IP")
+    common.add_argument("--key", default=argparse.SUPPRESS, help="Override Hue application key")
+    common.add_argument("--config", default=argparse.SUPPRESS, help="Override config file path")
+
+    parser = argparse.ArgumentParser(
+        prog="hue",
+        description="Control Philips Hue lights via the local Hue Bridge CLIP API v2.",
+        parents=[common],
+    )
+    parser.set_defaults(json=False, bridge=None, key=None, config=None)
+    parser.add_argument("--version", action="version", version=f"hue {VERSION}")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_disc = sub.add_parser("discover", parents=[common], help="Discover Philips Hue Bridges on the LAN")
+    p_disc.set_defaults(func=cmd_discover)
+
+    p_pair = sub.add_parser("pair", parents=[common], help="Pair with a Hue Bridge (press physical link button)")
+    p_pair.add_argument("bridge_ip", nargs="?", help="Bridge IP (auto-discovers if omitted)")
+    p_pair.add_argument("--timeout", type=int, default=30, help="Seconds to wait for link button press (default: 30)")
+    p_pair.add_argument("--no-wait", action="store_true", help="Try once without polling")
+    p_pair.add_argument("--device-name", help="App/device label registered on the bridge")
+    p_pair.set_defaults(func=cmd_pair)
+
+    p_cfg = sub.add_parser("config", parents=[common], help="Show config or set default target")
+    p_cfg.add_argument("config_action", nargs="?", choices=["show", "default", "clear-default"], default="show")
+    p_cfg.add_argument("value", nargs="?", help="Target name/ID for `config default`")
+    p_cfg.add_argument("--show-key", action="store_true", help="Display full app key")
+    p_cfg.set_defaults(func=cmd_config)
+
+    p_st = sub.add_parser("status", aliases=["ls", "list"], parents=[common], help="List lights, rooms, zones, and scenes")
+    p_st.set_defaults(func=cmd_status)
+
+    def _add_target_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("target", nargs="?", help="Light, room, or zone name/ID (or 'all')")
+        p.add_argument("--room", action="store_true", help="Match target strictly as a room or zone")
+        p.add_argument("--all", action="store_true", help="Target all lights")
+
+    def _add_appearance_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("-b", "--brightness", type=float, help="Brightness 0-100")
+        p.add_argument("--hex", help="RGB hex color (e.g. #FF5500)")
+        p.add_argument("-c", "--color", help="Named color or preset (e.g. red, warm, cool, focus, relax)")
+        p.add_argument("-k", "--kelvin", type=int, help="Color temperature in Kelvin (2000-6500)")
+        p.add_argument("--mirek", type=int, help="Color temperature in Mirek (153-500)")
+        p.add_argument("-t", "--transition", type=int, help="Transition duration in milliseconds")
+        p.add_argument("--effect", help=f"Effect ({', '.join(VALID_EFFECTS)})")
+
+    p_on = sub.add_parser("on", parents=[common], help="Turn light(s) on")
+    _add_target_args(p_on)
+    _add_appearance_args(p_on)
+    p_on.set_defaults(func=lambda a: cmd_power(a, True))
+
+    p_off = sub.add_parser("off", parents=[common], help="Turn light(s) off")
+    _add_target_args(p_off)
+    p_off.add_argument("-t", "--transition", type=int, help="Transition duration in milliseconds")
+    p_off.set_defaults(func=lambda a: cmd_power(a, False))
+
+    p_tog = sub.add_parser("toggle", parents=[common], help="Toggle light(s) on/off")
+    _add_target_args(p_tog)
+    p_tog.add_argument("-t", "--transition", type=int, help="Transition duration in milliseconds")
+    p_tog.set_defaults(func=cmd_toggle)
+
+    p_set = sub.add_parser("set", parents=[common], help="Set brightness, color, temperature, or effect")
+    _add_target_args(p_set)
+    pwr = p_set.add_mutually_exclusive_group()
+    pwr.add_argument("--on", action="store_true", help="Turn on")
+    pwr.add_argument("--off", action="store_true", help="Turn off")
+    p_set.add_argument("--keep-power", action="store_true", help="Do not implicitly turn on when changing color/brightness")
+    p_set.add_argument("--dim", type=float, help="Relative brightness delta (e.g. 15 or -20)")
+    _add_appearance_args(p_set)
+    p_set.set_defaults(func=cmd_set)
+
+    p_sc = sub.add_parser("scene", parents=[common], help="List or activate a Hue scene")
+    p_sc.add_argument("scene", nargs="?", help="Scene name or ID (omit to list)")
+    p_sc.add_argument("--room", help="Filter/disambiguate scene by room or zone")
+    p_sc.add_argument("-b", "--brightness", type=float, help="Optional brightness override (0-100)")
+    p_sc.add_argument("-t", "--duration", type=int, help="Optional transition duration in ms")
+    p_sc.add_argument("--dynamic", action="store_true", help="Play dynamic palette if supported")
+    p_sc.set_defaults(func=cmd_scene)
+
+    p_th = sub.add_parser("theme", parents=[common], help="Apply a theme hex colour to Hue Play light bars")
+    p_th.add_argument("hex_color", help="RGB hex colour (RRGGBB or #RRGGBB)")
+    p_th.add_argument("--mode", choices=["dark", "light"], default="dark", help="Theme mode for optional config brightness overrides (default: 25%%)")
+    p_th.add_argument("-b", "--brightness", type=float, help="Override brightness (0-100)")
+    p_th.add_argument("--keep-brightness", action="store_true", help="Preserve current light brightness")
+    p_th.add_argument("--raw", action="store_true", help="Skip LED pastel saturation boost")
+    p_th.add_argument("-t", "--transition", type=int, default=400, help="Transition duration in ms (default: 400)")
+    p_th.add_argument("--timeout", type=float, default=2.5, help="Bridge request timeout in seconds (default: 2.5)")
+    p_th.add_argument("--turn-on", action="store_true", help="Also power on light bars that are currently off")
+    p_th.set_defaults(func=cmd_theme)
+
+    p_fl = sub.add_parser("flash", parents=[common], help="Flash/breathe light(s) as a visual signal")
+    _add_target_args(p_fl)
+    p_fl.add_argument("--hex", help="Optional RGB hex color for colored flash")
+    p_fl.add_argument("-c", "--color", help="Optional named color for colored flash")
+    p_fl.add_argument("-d", "--duration", type=int, default=3000, help="Colored signal duration in ms (default: 3000)")
+    p_fl.set_defaults(func=cmd_flash)
+
+    p_mcp = sub.add_parser("mcp", parents=[common], help="Run stdio MCP server for AI agents")
+    p_mcp.set_defaults(func=run_mcp_server)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except HueError as exc:
+        print(f"hue: {exc}", file=sys.stderr)
+        return exc.exit_code
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
