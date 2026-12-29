@@ -58,6 +58,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace HuePowerWatch {
     sealed class HueLight {
@@ -148,17 +149,6 @@ namespace HuePowerWatch {
             return fallback;
         }
 
-        public static string FormatError(Exception ex) {
-            var agg = ex as AggregateException;
-            if (agg != null) {
-                var flat = agg.Flatten();
-                if (flat.InnerExceptions.Count > 0) ex = flat.InnerExceptions[0];
-            }
-            var cur = ex;
-            while (cur.InnerException != null) cur = cur.InnerException;
-            return cur.GetType().Name + ": " + cur.Message;
-        }
-
         static string Request(string bridgeIp, string appKey, string method, string path, string body, int timeoutMs) {
             var req = (HttpWebRequest)WebRequest.Create("https://" + bridgeIp + path);
             req.Method = method;
@@ -177,7 +167,19 @@ namespace HuePowerWatch {
             }
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) {
-                return sr.ReadToEnd();
+                var text = sr.ReadToEnd();
+                if (!string.IsNullOrWhiteSpace(text)) {
+                    var parsed = Json.DeserializeObject(text) as Dictionary<string, object>;
+                    if (parsed != null && parsed.ContainsKey("errors")) {
+                        var errs = parsed["errors"] as object[];
+                        if (errs != null && errs.Length > 0) {
+                            var first = errs[0] as Dictionary<string, object>;
+                            var desc = first != null ? GetString(first, "description") : errs[0].ToString();
+                            throw new InvalidOperationException("Hue Bridge error: " + (desc ?? "unknown"));
+                        }
+                    }
+                }
+                return text;
             }
         }
 
@@ -202,15 +204,12 @@ namespace HuePowerWatch {
             return list;
         }
 
-        public static bool Apply(HueState st, bool turnOff, int timeoutMs, Action<string> log) {
-            if (st == null) return false;
+        public static int Apply(HueState st, bool turnOff, int timeoutMs) {
+            if (st == null) return 0;
             var targets = st.Lights;
             if (targets.Count == 0) {
                 targets = DiscoverPlayBars(st, timeoutMs);
-                if (targets.Count == 0) {
-                    log("no Hue Play light bars found");
-                    return false;
-                }
+                if (targets.Count == 0) return 0;
             }
             bool wantOff = turnOff || string.Equals(st.Mode, "light", StringComparison.OrdinalIgnoreCase);
             var tasks = new List<Task<bool>>();
@@ -240,11 +239,11 @@ namespace HuePowerWatch {
             if (!Task.WaitAll(tasks.ToArray(), timeoutMs + 500)) {
                 throw new TimeoutException("Hue Bridge request timed out");
             }
-            return true;
+            return targets.Count;
         }
     }
 
-    sealed class PowerWindow : NativeWindow, IDisposable {
+    sealed class PowerForm : Form {
         const int WM_QUERYENDSESSION = 0x0011;
         const int WM_ENDSESSION = 0x0016;
         const int WM_POWERBROADCAST = 0x0218;
@@ -259,57 +258,83 @@ namespace HuePowerWatch {
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool UnregisterSuspendResumeNotification(IntPtr handle);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetProcessShutdownParameters(uint dwLevel, uint dwFlags);
+
         readonly string statePath;
-        readonly Action<string> log;
+        readonly object gate = new object();
         IntPtr suspendReg = IntPtr.Zero;
         DateTime lastOff = DateTime.MinValue;
         DateTime lastResume = DateTime.MinValue;
 
-        public PowerWindow(string statePath, Action<string> log) {
+        public PowerForm(string statePath) {
             this.statePath = statePath;
-            this.log = log;
-            var cp = new CreateParams { Caption = "HueLightingPowerWatcher" };
-            CreateHandle(cp);
+            Text = "HueLightingPowerWatcher";
+            ShowInTaskbar = false;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            Location = new System.Drawing.Point(-32000, -32000);
+            Size = new System.Drawing.Size(1, 1);
+            Opacity = 0;
+
+            try {
+                // Ask Windows to notify us early on shutdown before tearing down networking.
+                SetProcessShutdownParameters(0x3FF, 0);
+            } catch { }
+
+            CreateHandle();
             try {
                 suspendReg = RegisterSuspendResumeNotification(Handle, DEVICE_NOTIFY_WINDOW_HANDLE);
-            } catch (Exception ex) {
-                log("RegisterSuspendResumeNotification skipped: " + ex.Message);
+            } catch { }
+
+            SystemEvents.SessionEnding += OnSessionEnding;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        }
+
+        protected override void SetVisibleCore(bool value) {
+            base.SetVisibleCore(false);
+        }
+
+        void OnSessionEnding(object sender, SessionEndingEventArgs e) {
+            HandleOff();
+        }
+
+        void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e) {
+            if (e.Mode == PowerModes.Suspend) {
+                HandleOff();
+            } else if (e.Mode == PowerModes.Resume) {
+                HandleRestoreAsync(15);
             }
         }
 
-        void HandleOff(string reason) {
-            var now = DateTime.UtcNow;
-            if ((now - lastOff).TotalSeconds < 5.0) return;
-            lastOff = now;
+        void HandleOff() {
+            lock (gate) {
+                var now = DateTime.UtcNow;
+                if ((now - lastOff).TotalSeconds < 5.0) return;
+                lastOff = now;
+            }
             try {
                 var st = HueApi.LoadState(statePath);
-                if (st != null) {
-                    HueApi.Apply(st, true, 1500, log);
-                    log(reason + ": lights -> off");
-                }
-            } catch (Exception ex) {
-                log(reason + ": off failed (" + HueApi.FormatError(ex) + ")");
-            }
+                if (st != null) HueApi.Apply(st, true, 1500);
+            } catch { }
         }
 
-        public void HandleRestoreAsync(string reason, int waitNetworkSec) {
-            var now = DateTime.UtcNow;
-            if ((now - lastResume).TotalSeconds < 4.0) return;
-            lastResume = now;
+        public void HandleRestoreAsync(int waitNetworkSec) {
+            lock (gate) {
+                var now = DateTime.UtcNow;
+                if ((now - lastResume).TotalSeconds < 4.0) return;
+                lastResume = now;
+            }
             ThreadPool.QueueUserWorkItem(_ => {
                 var deadline = DateTime.UtcNow.AddSeconds(waitNetworkSec);
                 while (true) {
                     try {
                         var st = HueApi.LoadState(statePath);
                         if (st == null) return;
-                        HueApi.Apply(st, false, 2500, log);
-                        log(reason + ": lights -> " + (st.Mode == "light" ? "off (light theme)" : "on (dark theme)"));
+                        HueApi.Apply(st, false, 2500);
                         return;
-                    } catch (Exception ex) {
-                        if (DateTime.UtcNow >= deadline) {
-                            log(reason + ": restore gave up (" + HueApi.FormatError(ex) + ")");
-                            return;
-                        }
+                    } catch {
+                        if (DateTime.UtcNow >= deadline) return;
                         Thread.Sleep(1500);
                     }
                 }
@@ -320,54 +345,34 @@ namespace HuePowerWatch {
             if (m.Msg == WM_POWERBROADCAST) {
                 int ev = m.WParam.ToInt32();
                 if (ev == PBT_APMSUSPEND) {
-                    HandleOff("suspend");
+                    HandleOff();
                 } else if (ev == PBT_APMRESUMEAUTOMATIC || ev == PBT_APMRESUMESUSPEND) {
-                    HandleRestoreAsync("resume", 15);
+                    HandleRestoreAsync(15);
                 }
             } else if (m.Msg == WM_QUERYENDSESSION) {
-                HandleOff("shutdown");
+                HandleOff();
                 m.Result = (IntPtr)1;
                 return;
             } else if (m.Msg == WM_ENDSESSION) {
-                if (m.WParam != IntPtr.Zero) HandleOff("endsession");
+                if (m.WParam != IntPtr.Zero) HandleOff();
             }
             base.WndProc(ref m);
         }
 
-        public void Dispose() {
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                SystemEvents.SessionEnding -= OnSessionEnding;
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            }
             if (suspendReg != IntPtr.Zero) {
                 UnregisterSuspendResumeNotification(suspendReg);
                 suspendReg = IntPtr.Zero;
             }
-            if (Handle != IntPtr.Zero) DestroyHandle();
+            base.Dispose(disposing);
         }
     }
 
     public static class Program {
-        static string LogPath;
-        static readonly object LogLock = new object();
-
-        static void Log(string message) {
-            if (string.IsNullOrEmpty(LogPath)) return;
-            lock (LogLock) {
-                try {
-                    File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + message + Environment.NewLine, Encoding.UTF8);
-                } catch { }
-            }
-        }
-
-        static void TrimLog() {
-            try {
-                if (!File.Exists(LogPath)) return;
-                var lines = File.ReadAllLines(LogPath);
-                if (lines.Length > 200) {
-                    var keep = new string[200];
-                    Array.Copy(lines, lines.Length - 200, keep, 0, 200);
-                    File.WriteAllLines(LogPath, keep, Encoding.UTF8);
-                }
-            } catch { }
-        }
-
         [STAThread]
         public static int Main(string[] args) {
             string statePath = Path.Combine(
@@ -386,18 +391,13 @@ namespace HuePowerWatch {
                 else if (args[i] == "--no-restore") { noRestore = true; }
             }
 
-            LogPath = Path.Combine(Path.GetDirectoryName(statePath) ?? ".", "watcher.log");
-            TrimLog();
-
             if (once != null) {
                 try {
                     var st = HueApi.LoadState(statePath);
                     if (st == null) return 3;
-                    HueApi.Apply(st, once == "off", 2500, Log);
-                    Log("once " + once + ": ok");
-                    return 0;
-                } catch (Exception ex) {
-                    Log("once " + once + ": failed (" + HueApi.FormatError(ex) + ")");
+                    int count = HueApi.Apply(st, once == "off", 2500);
+                    return count > 0 ? 0 : 3;
+                } catch {
                     return 3;
                 }
             }
@@ -414,12 +414,10 @@ namespace HuePowerWatch {
                 }
                 stopEvent.Reset();
 
-                Log("watcher started");
-                using (var win = new PowerWindow(statePath, Log)) {
-                    if (!noRestore) win.HandleRestoreAsync("startup", 15);
+                using (var win = new PowerForm(statePath)) {
+                    if (!noRestore) win.HandleRestoreAsync(15);
                     var stopper = new Thread(() => {
                         stopEvent.WaitOne();
-                        Log("watcher stopping (replaced)");
                         Application.Exit();
                     }) { IsBackground = true };
                     stopper.Start();
@@ -453,7 +451,7 @@ if (-not (Test-Path $ExePath) -or $existingSha -ne $sha) {
     Add-Type -TypeDefinition $CSharpSource `
         -OutputAssembly $tmpExe `
         -OutputType WindowsApplication `
-        -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll')
+        -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll')
     Move-Item -Force $tmpExe $ExePath
     Set-Content -Path $HashPath -Value $sha -NoNewline
 }
@@ -461,15 +459,19 @@ if (-not (Test-Path $ExePath) -or $existingSha -ne $sha) {
 # Register per-user logon Scheduled Task (no admin privileges required).
 $action = New-ScheduledTaskAction -Execute $ExePath -Argument "--state `"$StatePath`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 
 if (-not $InstallOnly) {
-    Start-Process -FilePath $ExePath -ArgumentList @('--state', $StatePath, '--replace', '--no-restore') -WindowStyle Hidden
+    # Launch via Task Scheduler so HuePowerWatch always runs in the interactive
+    # desktop session (not a WSL background job) and receives shutdown events.
+    Stop-HueWatcher
+    Start-ScheduledTask -TaskName $TaskName
 }
 
 Write-Output "Installed $TaskName ($ExePath)"
