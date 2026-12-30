@@ -133,18 +133,26 @@ windows_theme_to_windows_path() { printf 'W:%s\n' "$1"; }
 drive_wallpaper_refresh || fail "WSL listing failed"
 resolved nord wp.jpg 'win!'
 
-# --- macOS desktop wallpaper: the path is an argument, never script text ---
+# --- macOS desktop wallpaper: stretched, path as argument, never script text ---
 # shellcheck source=lib/theme-wallpaper.sh
 source "$script_dir/lib/theme-wallpaper.sh"
 cat >"$test_root/bin/osascript" <<'OSA'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$OSA_LOG"
-grep -q 'set picture to (item 1 of argv)' && [[ -z "${OSA_FAIL:-}" ]]
+cat >"$OSA_SCRIPT_LOG"
+grep -q 'NSApplication\.sharedApplication' "$OSA_SCRIPT_LOG" \
+  && grep -q 'screens\.count === 0' "$OSA_SCRIPT_LOG" \
+  && grep -q 'NSImageScaleAxesIndependently' "$OSA_SCRIPT_LOG" \
+  && grep -q 'NSWorkspaceDesktopImageScalingKey' "$OSA_SCRIPT_LOG" \
+  && grep -q 'setDesktopImageURLForScreenOptionsError' "$OSA_SCRIPT_LOG" \
+  && grep -q 'argv\[0\]' "$OSA_SCRIPT_LOG" \
+  && [[ -z "${OSA_FAIL:-}" ]]
 OSA
 chmod +x "$test_root/bin/osascript"
-export OSA_LOG="$test_root/osa.log"
+export OSA_LOG="$test_root/osa.log" OSA_SCRIPT_LOG="$test_root/osa.script"
 apply_macos_wallpaper '/a "b"/nord.png' || fail "macOS wallpaper failed"
-[[ "$(<"$OSA_LOG")" == $'-\n/a "b"/nord.png' ]] || fail "osascript argv: $(<"$OSA_LOG")"
+[[ "$(<"$OSA_LOG")" == $'-l\nJavaScript\n-\n/a "b"/nord.png' ]] || fail "osascript argv: $(<"$OSA_LOG")"
+! grep -Fq '/a "b"/nord.png' "$OSA_SCRIPT_LOG" || fail "wallpaper path leaked into script text"
 OSA_FAIL=1 apply_macos_wallpaper /x.png && fail "macOS wallpaper swallowed a failure"
 
 echo "PASS drive-wallpaper"

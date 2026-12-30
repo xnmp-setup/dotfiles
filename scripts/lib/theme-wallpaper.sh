@@ -395,50 +395,119 @@ install_greeter_wallpaper() {
   return 0
 }
 
-# Set the picture on every macOS desktop. Bounded, because the first use waits
-# on a permission dialog that nobody may be there to answer. Spaces other than
-# the current one keep theirs; System Events cannot reach them.
-apply_macos_wallpaper() {
-  drive_wallpaper_bounded 60 osascript - "$1" >/dev/null 2>&1 <<'OSA'
-on run argv
-  tell application "System Events" to tell every desktop to set picture to (item 1 of argv)
-end run
-OSA
+# Ensure every wallpaper { ... } block in hyprpaper.conf uses the requested
+# fit_mode, updating existing fit_mode lines or inserting one before the closing
+# brace. Legacy preload/wallpaper configs without blocks are left untouched.
+rewrite_hyprpaper_fit_mode() {
+  local file="$1"
+  local mode="$2"
+  local tmp rewrite_status
+
+  [[ -f "$file" ]] || return 2
+  tmp=$(mktemp) || return 1
+  rewrite_status=0
+  awk -v mode="$mode" '
+    BEGIN { in_section = 0; found_fit = 0; indent = "" }
+    {
+      if ($0 ~ /^[[:space:]]*wallpaper[[:space:]]*\{/) {
+        in_section = 1
+        found_fit = 0
+        indent = ""
+        print
+        next
+      }
+
+      if (in_section && match($0, /^[[:space:]]*fit_mode[[:space:]]*=[[:space:]]*/)) {
+        print substr($0, 1, RLENGTH) mode
+        found_fit = 1
+        next
+      }
+
+      if (in_section && $0 ~ /^[[:space:]]*}[[:space:]]*(#.*)?$/) {
+        if (!found_fit) {
+          print indent "fit_mode = " mode
+        }
+        in_section = 0
+        print
+        next
+      }
+
+      if (in_section && indent == "" && match($0, /^[[:space:]]+[^[:space:]#]/)) {
+        indent = substr($0, 1, RLENGTH - 1)
+      }
+
+      print
+    }
+  ' "$file" > "$tmp" || rewrite_status=$?
+
+  if (( rewrite_status != 0 )); then
+    rm -f -- "$tmp"
+    return "$rewrite_status"
+  fi
+
+  if ! cmp -s -- "$tmp" "$file"; then
+    # Copy over the file to preserve its mode and follow a config-manager
+    # symlink instead of replacing the link itself.
+    cp -- "$tmp" "$file" 2>/dev/null || {
+      rm -f -- "$tmp"
+      return 1
+    }
+  fi
+  rm -f -- "$tmp"
 }
 
-read_hyprpaper_fit_mode() {
-  local config="$1"
-  local configured_fit_mode
-
-  configured_fit_mode=$(awk -F= '
-    /^[[:space:]]*fit_mode[[:space:]]*=/ {
-      sub(/[[:space:]]*#.*/, "", $2)
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
-      print $2
-      exit
+# Set the picture stretched (NSImageScaleAxesIndependently) on every macOS
+# screen via AppKit's NSWorkspace. Bounded as a safeguard; spaces other than
+# the current one keep theirs, as NSWorkspace targets active screens only.
+apply_macos_wallpaper() {
+  drive_wallpaper_bounded 60 osascript -l JavaScript - "$1" >/dev/null 2>&1 <<'JXA'
+function run(argv) {
+  ObjC.import("AppKit");
+  $.NSApplication.sharedApplication;
+  var screens = $.NSScreen.screens;
+  if (!screens || screens.count === 0) {
+    throw new Error("no active screens");
+  }
+  var url = $.NSURL.fileURLWithPath($(argv[0]));
+  var options = $.NSMutableDictionary.alloc.init;
+  options.setObjectForKey(
+    $.NSNumber.numberWithInteger($.NSImageScaleAxesIndependently || 1),
+    $.NSWorkspaceDesktopImageScalingKey
+  );
+  options.setObjectForKey(
+    $.NSNumber.numberWithBool(false),
+    $.NSWorkspaceDesktopImageAllowClippingKey
+  );
+  var workspace = $.NSWorkspace.sharedWorkspace;
+  for (var i = 0; i < screens.count; i++) {
+    if (!workspace.setDesktopImageURLForScreenOptionsError(url, screens.objectAtIndex(i), options, null)) {
+      throw new Error("setDesktopImageURL failed");
     }
-  ' "$config")
-  if [[ -n "$configured_fit_mode" && "$configured_fit_mode" != *,* ]]; then
-    echo "$configured_fit_mode"
-  else
-    echo cover
-  fi
+  }
+}
+JXA
 }
 
 # The monitor value of every wallpaper block in hyprpaper.conf, one per line.
-# "*" is the config's wildcard.
+# "*" is the wildcard; Hyprpaper 0.8's empty or omitted monitor is normalized
+# to "*" so callers treat every wildcard form identically.
 hyprpaper_configured_monitors() {
   local config="$1"
 
   [[ -f "$config" ]] || return 0
   awk '
-    /^[[:space:]]*wallpaper[[:space:]]*\{/ { in_section = 1; next }
-    in_section && /^[[:space:]]*}/ { in_section = 0; next }
+    /^[[:space:]]*wallpaper[[:space:]]*\{/ { in_section = 1; seen_monitor = 0; next }
+    in_section && /^[[:space:]]*}/ {
+      if (!seen_monitor) print "*"
+      in_section = 0
+      next
+    }
     in_section && match($0, /^[[:space:]]*monitor[[:space:]]*=[[:space:]]*/) {
+      seen_monitor = 1
       value = substr($0, RLENGTH + 1)
       sub(/[[:space:]]*#.*/, "", value)
       sub(/[[:space:]]+$/, "", value)
-      if (value != "") print value
+      print (value == "" ? "*" : value)
     }
   ' "$config"
 }
@@ -513,18 +582,21 @@ hyprpaper_config_covers_connected() {
 # Show the wallpaper in the running hyprpaper (0.8). Its IPC cannot reach every
 # assignment: a per-monitor assignment outranks the wildcard, the IPC rejects a
 # monitor that is not connected (a sleeping DisplayPort monitor drops off the
-# bus), and the config's "*" wildcard outranks the IPC's own. Nothing removes
-# an assignment once made, so an unreachable one would bring the previous
-# wallpaper back when its monitor wakes. Those cases restart hyprpaper on the
-# already-rewritten config, provided that config covers every connected
-# monitor; a named monitor that is merely absent from this machine is left to
-# the IPC wildcard. The script never assigns a monitor the config does not
-# name, so it creates no assignments it could later fail to update.
+# bus), the config's "*" wildcard outranks the IPC's own, and hyprctl/hyprpaper
+# 0.8 IPC silently falls back to "cover" for "fill" (hyprctl maps unknown
+# 4-char modes like "fill" to cover, and hyprpaper turns IPC stretch into
+# "fit", which its renderer does not match). Nothing removes an assignment once
+# made, so an unreachable one would bring the previous wallpaper back when its
+# monitor wakes. Those cases restart hyprpaper on the already-rewritten config,
+# provided that config covers every connected monitor; a named monitor that is
+# merely absent from this machine is left to the IPC wildcard. The script never
+# assigns a monitor the config does not name, so it creates no assignments it
+# could later fail to update.
 apply_hyprpaper_live() {
   local path="$1"
   local fit_mode="$2"
   local config="$3"
-  local monitor
+  local monitor needs_restart=0
   local -a monitors=()
 
   [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] || return 2
@@ -535,12 +607,19 @@ apply_hyprpaper_live() {
   hyprctl hyprpaper wallpaper ", $path, $fit_mode" &>/dev/null || return 1
 
   mapfile -t monitors < <(hyprpaper_configured_monitors "$config")
+  if [[ "$fit_mode" == "fill" ]] && (( ${#monitors[@]} > 0 )) \
+    && hyprpaper_config_covers_connected "${monitors[@]}"; then
+    restart_hyprpaper
+    return
+  fi
   for monitor in "${monitors[@]}"; do
     if [[ "$monitor" == "*" ]] \
       || ! hyprctl hyprpaper wallpaper "$monitor, $path, $fit_mode" &>/dev/null; then
-      hyprpaper_config_covers_connected "${monitors[@]}" || return 0
-      restart_hyprpaper
-      return
+      needs_restart=1
     fi
   done
+  if (( needs_restart )) && hyprpaper_config_covers_connected "${monitors[@]}"; then
+    restart_hyprpaper
+    return
+  fi
 }

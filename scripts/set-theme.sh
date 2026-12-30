@@ -1152,12 +1152,15 @@ fi
 if [[ -n "$wallpaper_path" ]]; then
   hyprpaper_config="$HOME/.config/hypr/hyprpaper.conf"
   hyprlock_config="$HOME/.config/hypr/hyprlock.conf"
-  hyprpaper_fit_mode="cover"
+  hyprpaper_fit_mode="fill"
   wallpaper_configs=()
 
   if rewrite_hypr_section_paths "$hyprpaper_config" wallpaper "$wallpaper_path"; then
-    wallpaper_configs+=("Hyprpaper")
-    hyprpaper_fit_mode=$(read_hyprpaper_fit_mode "$hyprpaper_config")
+    if rewrite_hyprpaper_fit_mode "$hyprpaper_config" "$hyprpaper_fit_mode"; then
+      wallpaper_configs+=("Hyprpaper")
+    else
+      skipped+=("Hyprpaper wallpaper (could not set fit_mode in $hyprpaper_config)")
+    fi
   elif [[ ! -f "$hyprpaper_config" ]]; then
     skipped+=("Hyprpaper wallpaper (no config at $hyprpaper_config)")
   else
@@ -1204,14 +1207,14 @@ if [[ -n "$wallpaper_path" ]]; then
     ((changed++))
   fi
 
-  # macOS (osascript exists nowhere else). The first run asks for permission
-  # to control System Events.
+  # macOS (osascript exists nowhere else): applies stretched via AppKit
+  # NSWorkspace (lib/theme-wallpaper.sh).
   if command -v osascript &>/dev/null; then
     if apply_macos_wallpaper "$wallpaper_path"; then
       echo "  ✓ macOS wallpaper → $(basename "$wallpaper_path")"
       ((changed++))
     else
-      skipped+=("macOS wallpaper (System Events refused; allow it under Privacy & Security > Automation)")
+      skipped+=("macOS wallpaper (osascript failed to set desktop image)")
     fi
   fi
 elif [[ -n "$wallpaper_resolution_error" ]]; then

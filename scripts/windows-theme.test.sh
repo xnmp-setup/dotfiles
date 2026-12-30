@@ -156,9 +156,18 @@ windows_theme_stage_wallpaper "$test_root/broken.webp" "$dest" && fail "unconver
 [[ "$windows_theme_error" == *broken.webp* ]] || fail "conversion error not reported: $windows_theme_error"
 [[ -z "$(find "$dest" -name '.staging.*')" ]] || fail "staging file left behind"
 
-# --- Wallpaper apply: path reaches PowerShell quoted, failures reported ---
+# --- Wallpaper apply: stretched, path reaches PowerShell quoted, failures reported ---
 : >"$log"
 windows_theme_set_wallpaper "/mnt/c/Users/o'brien/wall.png" || fail "set wallpaper failed: $windows_theme_error"
+grep -qF "New-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '2' -PropertyType String -Force" "$log" \
+  || fail "wallpaper style not forced to REG_SZ stretch: $(cat "$log")"
+grep -qF "New-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0' -PropertyType String -Force" "$log" \
+  || fail "wallpaper tiling not forced to REG_SZ 0: $(cat "$log")"
+style_line=$(grep -nF "WallpaperStyle -Value '2'" "$log" | head -1 | cut -d: -f1)
+tile_line=$(grep -nF "TileWallpaper -Value '0'" "$log" | head -1 | cut -d: -f1)
+spi_line=$(grep -nF "SystemParametersInfo(20, 0," "$log" | head -1 | cut -d: -f1)
+(( style_line < spi_line && tile_line < spi_line )) \
+  || fail "registry style updates must precede SystemParametersInfo"
 grep -qF "'C:\\Users\\o''brien\\wall.png'" "$log" || fail "wallpaper path not escaped: $(cat "$log")"
 FAKE_FAIL=powershell.exe windows_theme_set_wallpaper /mnt/c/x.png && fail "powershell failure not reported"
 

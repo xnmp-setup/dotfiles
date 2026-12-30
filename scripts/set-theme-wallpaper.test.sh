@@ -242,13 +242,12 @@ preload = /old/wallpaper.png
 wallpaper {
     monitor = DP-1
     path = /old/wallpaper.png
-    fit_mode = fill
+    fit_mode = cover
 }
 
 wallpaper {
     monitor = DP-2
     path = /old/wallpaper.png
-    fit_mode = fill
 }
 EOF
 
@@ -563,15 +562,29 @@ rm -f "$test_root/chrome-stopped"
   "$test_root/.config/hypr/hyprpaper.conf" \
   "$test_root/.config/hypr/hyprlock.conf" | wc -l) -eq 3 ]] \
   || fail "default wallpaper did not update every wallpaper/background block"
+[[ $(grep -Fc "fit_mode = fill" "$test_root/.config/hypr/hyprpaper.conf") -eq 2 ]] \
+  || fail "set-theme did not ensure fit_mode = fill on every wallpaper block"
 assert_contains "$test_root/.config/hypr/hyprpaper.conf" "preload = $default_path"
 assert_contains "$test_root/.config/hypr/hyprlock.conf" "path = /must/not/change.png"
-assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper DP-1, $default_path, fill"
-assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper DP-2, $default_path, fill"
-# Monitors connected after the switch fall back to the wildcard assignment.
+# hyprctl/hyprpaper 0.8 IPC drops "fill" back to "cover", so set-theme restarts
+# hyprpaper onto the rewritten config when it covers every connected monitor.
 assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper , $default_path, fill"
+assert_contains "$test_root/chrome-restart.log" "-TERM -U $(id -u) -x hyprpaper"
+assert_contains "$test_root/chrome-restart.log" "-f hyprpaper"
 assert_contains "$test_root/default.out" "Hyprpaper applied immediately"
+
+# Non-fill fit modes still update connected monitors over IPC without restart.
+: >"$test_root/chrome-restart.log" >"$test_root/hyprctl.log"
+rm -f "$test_root/hyprpaper-stopped"
+run_theme_command bash -c '
+  source "$1/scripts/lib/theme-wallpaper.sh"
+  apply_hyprpaper_live "$2" cover "$3"
+' _ "$repo_root" "$default_path" "$test_root/.config/hypr/hyprpaper.conf"
+assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper , $default_path, cover"
+assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper DP-1, $default_path, cover"
+assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper DP-2, $default_path, cover"
 ! grep -q 'hyprpaper' "$test_root/chrome-restart.log" \
-  || fail "hyprpaper restarted although its IPC reached every configured monitor"
+  || fail "hyprpaper restarted although cover IPC reached every configured monitor"
 
 # A sleeping DisplayPort monitor is disconnected, so the IPC cannot update its
 # named assignment, which would bring the old wallpaper back when it wakes.
@@ -611,6 +624,71 @@ TEST_HYPR_CONNECTED="eDP-1" run_set_theme cosmic-dusk >"$test_root/laptop.out"
   || fail "hyprpaper restarted although its config does not cover eDP-1"
 assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper , $default_path, fill"
 assert_contains "$test_root/laptop.out" "Hyprpaper applied immediately"
+
+# Even with fit_mode = fill, a machine whose screens are only partly covered by
+# the config must keep the IPC path rather than restart into blank screens, and
+# must still reach later configured monitors even when earlier ones are absent.
+: >"$test_root/chrome-restart.log" >"$test_root/hyprctl.log"
+rm -f "$test_root/hyprpaper-stopped"
+TEST_HYPR_CONNECTED="DP-2 eDP-1" run_set_theme cosmic-dusk >"$test_root/fill-mixed.out"
+! grep -q 'hyprpaper' "$test_root/chrome-restart.log" \
+  || fail "hyprpaper restarted for fill although its config does not cover eDP-1"
+assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper , $default_path, fill"
+assert_contains "$test_root/hyprctl.log" "hyprpaper wallpaper DP-2, $default_path, fill"
+
+# rewrite_hyprpaper_fit_mode preserves legacy preload/wallpaper configs without
+# blocks, inserts fit_mode at column 0 in unindented blocks, and reports
+# unwritable targets cleanly (e.g. a read-only Nix store symlink).
+cat >"$test_root/legacy-hyprpaper.conf" <<'EOF'
+preload = /old/wallpaper.png
+wallpaper = DP-1,/old/wallpaper.png
+EOF
+cp "$test_root/legacy-hyprpaper.conf" "$test_root/legacy-hyprpaper.before"
+rewrite_hyprpaper_fit_mode "$test_root/legacy-hyprpaper.conf" fill \
+  || fail "rewrite_hyprpaper_fit_mode failed on legacy config"
+cmp -s "$test_root/legacy-hyprpaper.before" "$test_root/legacy-hyprpaper.conf" \
+  || fail "rewrite_hyprpaper_fit_mode modified a legacy blockless config"
+
+cat >"$test_root/unindented-hyprpaper.conf" <<'EOF'
+wallpaper {
+monitor = DP-2
+path = /old/wallpaper.png
+}
+EOF
+rewrite_hyprpaper_fit_mode "$test_root/unindented-hyprpaper.conf" fill \
+  || fail "rewrite_hyprpaper_fit_mode failed on unindented block"
+grep -Fxq 'fit_mode = fill' "$test_root/unindented-hyprpaper.conf" \
+  || fail "unindented wallpaper block did not get unindented fit_mode = fill"
+
+cat >"$test_root/readonly-hyprpaper.conf" <<'EOF'
+wallpaper {
+monitor = DP-2
+path = /old/wallpaper.png
+fit_mode = cover
+}
+EOF
+chmod 444 "$test_root/readonly-hyprpaper.conf"
+if rewrite_hyprpaper_fit_mode "$test_root/readonly-hyprpaper.conf" fill 2>"$test_root/ro.err"; then
+  fail "rewrite_hyprpaper_fit_mode succeeded on a read-only file"
+fi
+[[ ! -s "$test_root/ro.err" ]] || fail "read-only fit_mode failure leaked stderr: $(<"$test_root/ro.err")"
+chmod 644 "$test_root/readonly-hyprpaper.conf"
+
+# Hyprpaper 0.8's empty-monitor wildcard ("monitor =") also covers all
+# connected outputs and must restart hyprpaper for fit_mode = fill.
+cp "$test_root/.config/hypr/hyprpaper.conf" "$test_root/before-empty-mon.conf"
+cat >"$test_root/.config/hypr/hyprpaper.conf" <<'EOF'
+wallpaper {
+    monitor =
+    path = /old/wallpaper.png
+}
+EOF
+: >"$test_root/chrome-restart.log"
+rm -f "$test_root/hyprpaper-stopped"
+run_set_theme cosmic-dusk >"$test_root/empty-mon.out"
+assert_contains "$test_root/.config/hypr/hyprpaper.conf" "    fit_mode = fill"
+assert_contains "$test_root/chrome-restart.log" "-f hyprpaper"
+mv "$test_root/before-empty-mon.conf" "$test_root/.config/hypr/hyprpaper.conf"
 
 # A desktop not running hyprpaper must not have one started for it.
 : >"$test_root/chrome-restart.log"

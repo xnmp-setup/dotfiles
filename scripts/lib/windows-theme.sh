@@ -167,7 +167,8 @@ windows_theme_prune_wallpapers() {
   return 0
 }
 
-# windows_theme_set_wallpaper <staged-file>: SystemParametersInfo
+# windows_theme_set_wallpaper <staged-file>: forces REG_SZ WallpaperStyle=2 and
+# TileWallpaper=0 (Stretch), then applies the image via SystemParametersInfo
 # (SPI_SETDESKWALLPAPER, persist + broadcast).
 windows_theme_set_wallpaper() {
   local win_path
@@ -177,9 +178,11 @@ windows_theme_set_wallpaper() {
   win_path=$(windows_theme_powershell_escape "$win_path")
   windows_theme_powershell "
 \$ErrorActionPreference = 'Stop'
+New-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '2' -PropertyType String -Force | Out-Null
+New-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0' -PropertyType String -Force | Out-Null
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class SetThemeWallpaper { [DllImport(\"user32.dll\", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d); }'
 if (-not [SetThemeWallpaper]::SystemParametersInfo(20, 0, '$win_path', 3)) { exit 1 }
-" >/dev/null 2>&1 || { windows_theme_error="SystemParametersInfo failed"; return 1; }
+" >/dev/null 2>&1 || { windows_theme_error="could not apply Windows wallpaper"; return 1; }
 }
 
 # windows_theme_set_lock_screen <staged-file>: the current user's lock screen
