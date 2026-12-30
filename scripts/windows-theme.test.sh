@@ -162,6 +162,13 @@ windows_theme_set_wallpaper "/mnt/c/Users/o'brien/wall.png" || fail "set wallpap
 grep -qF "'C:\\Users\\o''brien\\wall.png'" "$log" || fail "wallpaper path not escaped: $(cat "$log")"
 FAKE_FAIL=powershell.exe windows_theme_set_wallpaper /mnt/c/x.png && fail "powershell failure not reported"
 
+# --- Lock screen: same contract as the wallpaper ---
+: >"$log"
+windows_theme_set_lock_screen "/mnt/c/Users/o'brien/wall.png" || fail "set lock screen failed: $windows_theme_error"
+grep -qF "'C:\\Users\\o''brien\\wall.png'" "$log" || fail "lock screen path not escaped: $(cat "$log")"
+FAKE_FAIL=powershell.exe windows_theme_set_lock_screen /mnt/c/x.png && fail "lock screen failure not reported"
+[[ -n "$windows_theme_error" ]] || fail "lock screen failure left no error"
+
 # --- Colour mode ---
 for mode in light dark; do
   : >"$log"

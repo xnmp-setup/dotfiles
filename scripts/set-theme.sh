@@ -421,6 +421,12 @@ windows_wallpaper_section() {
     win_wallpaper_dir="$windows_home/AppData/Local/set-theme/wallpaper"
     if windows_theme_stage_wallpaper "$wallpaper_path" "$win_wallpaper_dir" \
       && windows_theme_set_wallpaper "$windows_theme_staged"; then
+      if windows_theme_set_lock_screen "$windows_theme_staged"; then
+        echo "  ✓ Windows lock screen → $(basename "$windows_theme_staged")"
+        ((changed++))
+      else
+        skipped+=("Windows lock screen ($windows_theme_error)")
+      fi
       windows_theme_prune_wallpapers "$win_wallpaper_dir" "$windows_theme_staged"
       echo "  ✓ Windows wallpaper → $(basename "$windows_theme_staged")"
       ((changed++))

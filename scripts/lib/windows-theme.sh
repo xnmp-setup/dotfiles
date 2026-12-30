@@ -182,6 +182,33 @@ if (-not [SetThemeWallpaper]::SystemParametersInfo(20, 0, '$win_path', 3)) { exi
 " >/dev/null 2>&1 || { windows_theme_error="SystemParametersInfo failed"; return 1; }
 }
 
+# windows_theme_set_lock_screen <staged-file>: the current user's lock screen
+# picture, through the WinRT LockScreen API (no elevation; it also switches
+# Windows Spotlight off). Windows PowerShell 5.1 cannot await WinRT calls
+# directly, hence the AsTask reflection.
+windows_theme_set_lock_screen() {
+  local win_path
+  windows_theme_error=""
+  command -v powershell.exe &>/dev/null || { windows_theme_error="powershell.exe not available"; return 1; }
+  win_path=$(windows_theme_to_windows_path "$1") || { windows_theme_error="cannot map $1 to a Windows path"; return 1; }
+  win_path=$(windows_theme_powershell_escape "$win_path")
+  windows_theme_powershell "
+\$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.System.UserProfile.LockScreen, Windows.System.UserProfile, ContentType = WindowsRuntime]
+[void][Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+function Get-AsTask(\$parameterType) {
+  [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    \$_.Name -eq 'AsTask' -and \$_.GetParameters().Count -eq 1 -and \$_.GetParameters()[0].ParameterType.Name -eq \$parameterType
+  } | Select-Object -First 1
+}
+\$open = (Get-AsTask 'IAsyncOperation\`1').MakeGenericMethod([Windows.Storage.StorageFile])
+\$file = \$open.Invoke(\$null, @([Windows.Storage.StorageFile]::GetFileFromPathAsync('$win_path'))).GetAwaiter().GetResult()
+\$set = (Get-AsTask 'IAsyncAction').Invoke(\$null, @([Windows.System.UserProfile.LockScreen]::SetImageFileAsync(\$file)))
+[void]\$set.GetAwaiter().GetResult()
+" >/dev/null 2>&1 || { windows_theme_error="Windows refused the lock screen image"; return 1; }
+}
+
 # windows_theme_set_colour_mode <light|dark>: the Settings app's "app mode" and
 # "Windows mode". The registry alone only reaches apps at their next start;
 # the WM_SETTINGCHANGE "ImmersiveColorSet" broadcast (what Settings sends) makes
