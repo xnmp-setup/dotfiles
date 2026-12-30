@@ -1559,6 +1559,89 @@ do
             { state = state_store.decode(saved) }).is_active(ws))
 end
 
+-- Workspace untiled status persists across compositor restarts (no instance
+-- state file, only the persistent workspace set under $XDG_STATE_HOME).
+do
+    local state_store = require("state_store")
+    local ws1, ws2 = { id = 1 }, { id = 2 }
+    local saved_workspaces
+    local persist_workspaces = function(workspaces)
+        saved_workspaces = state_store.encode(workspaces)
+    end
+
+    local editor = window("editor", "editor", ws1, 0)
+    local hl1, control1 = fake_runtime({ active = editor, windows = { editor }, workspace = ws1 })
+    local before = untiled_modes.new(hl1, { persist_workspaces = persist_workspaces })
+    before.toggle()
+    check("toggling untiled persists the workspace", saved_workspaces ~= nil)
+
+    -- Closing the workspace (e.g. apps exiting during shutdown) clears the live
+    -- mode but must not erase the persisted preference.
+    control1.emit("workspace.removed", ws1)
+    check("workspace.removed clears live mode", not before.is_active(ws1))
+
+    -- Fresh compositor boot: no per-instance state, empty desktop on ws1.
+    local hl2, control2 = fake_runtime({ windows = {}, workspace = ws1 })
+    local placed = {}
+    local after = untiled_modes.new(hl2, {
+        state = nil,
+        persisted_workspaces = state_store.decode(saved_workspaces),
+        persist_workspaces = persist_workspaces,
+        place_new = function(w) placed[#placed + 1] = w end,
+    })
+    check("workspace 1 is still untiled after restart", after.is_active(ws1))
+    check("empty untiled workspace reports nothing tiled", after.nothing_tiled())
+    check("other workspaces remain tiled", not after.is_active(ws2))
+
+    local opened = window("fresh", "terminal", ws1, 0)
+    control2.emit("window.open", opened)
+    check("a window opened after restart floats", opened.floating)
+    equal("and is placed", placed[1], opened)
+
+    -- Toggling back to tiled clears the persisted status so the next restart
+    -- starts tiled.
+    local hl3 = fake_runtime({ active = opened, windows = { opened }, workspace = ws1 })
+    local toggled_off = untiled_modes.new(hl3, {
+        state = { modes = { [1] = { owned = { fresh = true }, suspended = false } } },
+        persisted_workspaces = state_store.decode(saved_workspaces),
+        persist_workspaces = persist_workspaces,
+    })
+    check("toggling off tiles the workspace", toggled_off.toggle() and not opened.floating)
+    local next_boot = untiled_modes.new(fake_runtime({ windows = {}, workspace = ws1 }), {
+        state = nil,
+        persisted_workspaces = state_store.decode(saved_workspaces),
+    })
+    check("toggling off persists as tiled across restart", not next_boot.is_active(ws1))
+
+    -- Reloading an already-untiled session before any persistent file exists
+    -- seeds the persistent file from live state.
+    local migrated
+    untiled_modes.new(fake_runtime({ windows = {}, workspace = ws1 }), {
+        state = { modes = { [1] = { owned = {}, suspended = false } } },
+        persisted_workspaces = nil,
+        persist_workspaces = function(w) migrated = state_store.encode(w) end,
+    })
+    check("reload migrates live untiled workspaces when no persistent file exists",
+        migrated ~= nil and state_store.decode(migrated)[1] == true)
+
+    -- Malformed persistent data is ignored safely.
+    local bad = untiled_modes.new(fake_runtime({ windows = {}, workspace = ws1 }), {
+        state = nil,
+        persisted_workspaces = { [-1] = true, [0] = true, [1.5] = true, ["1"] = true, [2] = "yes", [3] = true },
+    })
+    check("only valid positive integer true entries survive sanitization",
+        not bad.is_active(ws1) and not bad.is_active(ws2) and bad.is_active(3))
+
+    -- Session restore adopt also persists the workspace across restarts.
+    local adopted_saved
+    local restorer = untiled_modes.new(fake_runtime({ windows = {}, workspace = ws2 }), {
+        persist_workspaces = function(w) adopted_saved = state_store.encode(w) end,
+    })
+    local restored_win = window("restored", "chrome", ws2, 0)
+    check("adopt persists the workspace as untiled",
+        restorer.adopt(2, restored_win) and adopted_saved ~= nil and state_store.decode(adopted_saved)[2] == true)
+end
+
 do
     local ws = { id = 1 }
     local tiled = window("tiled", "editor", ws, 0)

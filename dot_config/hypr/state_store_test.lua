@@ -47,6 +47,12 @@ check("no path with an empty signature",
     store.instance_path("m", env({ XDG_RUNTIME_DIR = "/run/user/1", HYPRLAND_INSTANCE_SIGNATURE = "" })) == nil)
 check("the path is per instance",
     store.instance_path("m", env({ XDG_RUNTIME_DIR = "/r", HYPRLAND_INSTANCE_SIGNATURE = "sig" })) == "/r/hypr/sig/m.lua")
+check("state_path prefers XDG_STATE_HOME",
+    store.state_path("u", env({ XDG_STATE_HOME = "/s", HOME = "/h" })) == "/s/hypr/u.lua")
+check("state_path falls back to HOME/.local/state",
+    store.state_path("u", env({ XDG_STATE_HOME = "", HOME = "/h" })) == "/h/.local/state/hypr/u.lua")
+check("state_path is nil without XDG_STATE_HOME or HOME",
+    store.state_path("u", env({})) == nil)
 
 local dir = os.tmpname(); os.remove(dir)
 local path = dir .. ".lua"

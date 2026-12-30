@@ -44,10 +44,16 @@ end
 ---   hold_layout = function(workspace_id),
 ---   arrange_layout = function(workspace_id, rects): stage a tiling drawn from
 ---     floating boxes, put in place by the layout("restore") after tiling,
----   state = table that outlives this controller,
+---   state = table that outlives this controller (nil on a fresh compositor
+---     start; a table on `hyprctl reload`),
 ---   persist = function(state): called after anything changes `state`, to
 ---     keep it somewhere a reload cannot reach (Hyprland 0.57 rebuilds the
 ---     whole Lua state on `hyprctl reload`, package.loaded included),
+---   persisted_workspaces = table { [workspace_id] = true } of workspaces that
+---     should start untiled across compositor restarts (seeded when `state` is
+---     nil),
+---   persist_workspaces = function(workspaces): called when the user explicitly
+---     toggles a workspace's untiled status or session restore adopts one,
 ---   place_new = function(window): position a window this mode floated as it
 ---     opened; without it the float keeps its tile's (often full-screen) box,
 ---   closing = function(window): a window this mode floated is closing while
@@ -59,7 +65,19 @@ end
 --- reads as off and switching it off again has nothing to tile.
 function M.new(hl, options)
     options = options or {}
-    local state = options.state or {}
+    local function sanitize_workspaces(value)
+        local clean = {}
+        if type(value) ~= "table" then return clean end
+        for id, active in pairs(value) do
+            if type(id) == "number" and id > 0 and math.floor(id) == id and active == true then
+                clean[id] = true
+            end
+        end
+        return clean
+    end
+    local remembered = sanitize_workspaces(options.persisted_workspaces)
+    local fresh_instance = type(options.state) ~= "table"
+    local state = fresh_instance and {} or options.state
     -- A persisted file may be foreign or hand-edited: keep only well-formed
     -- parts, so a bad file costs the remembered state, never the config load.
     local function table_or_new(value)
@@ -68,6 +86,20 @@ function M.new(hl, options)
     state.modes = table_or_new(state.modes)
     for id, mode in pairs(state.modes) do
         if type(mode) ~= "table" or type(mode.owned) ~= "table" then state.modes[id] = nil end
+    end
+    if fresh_instance then
+        for id in pairs(remembered) do
+            state.modes[id] = { owned = {}, suspended = false }
+        end
+    elseif options.persisted_workspaces == nil and next(state.modes) ~= nil then
+        for id in pairs(state.modes) do
+            if type(id) == "number" and id > 0 and math.floor(id) == id then
+                remembered[id] = true
+            end
+        end
+        if options.persist_workspaces and next(remembered) ~= nil then
+            options.persist_workspaces(remembered)
+        end
     end
     state.pending_tile = table_or_new(state.pending_tile)
     state.geometries = table_or_new(state.geometries)
@@ -83,6 +115,13 @@ function M.new(hl, options)
     -- window on each workspace. Tables are copied because Hyprland's window
     -- handles expose live vector objects which change as soon as tiling runs.
     local geometries = state.geometries
+
+    local function remember_workspace(id, active)
+        local wanted = active and true or nil
+        if remembered[id] == wanted then return end
+        remembered[id] = wanted
+        if options.persist_workspaces then options.persist_workspaces(remembered) end
+    end
 
     -- Every entry point that can change `state` hands it to persist on exit.
     local function persisting(fn)
@@ -283,11 +322,21 @@ function M.new(hl, options)
         if not id then return false end
 
         local tiled, floating = survey(id)
-        if tiled > 0 then return enable(id, modes[id]) end
+        if tiled > 0 then
+            local ok = enable(id, modes[id])
+            if ok then remember_workspace(id, true) end
+            return ok
+        end
         if #floating == 0 then
             -- Nothing to look at: arm or disarm the workspace for new windows.
-            if modes[id] then return disable(id, true) end
-            return enable(id)
+            if modes[id] then
+                local ok = disable(id, true)
+                if ok then remember_workspace(id, false) end
+                return ok
+            end
+            local ok = enable(id)
+            if ok then remember_workspace(id, true) end
+            return ok
         end
 
         -- Capture every box before tiling a grouped member updates its peers,
@@ -295,6 +344,7 @@ function M.new(hl, options)
         for _, window in ipairs(floating) do remember(id, window_id(window), window) end
         if options.arrange_layout then options.arrange_layout(id, layout_rects(floating)) end
         disable(id, false)
+        remember_workspace(id, false)
         for _, window in ipairs(floating) do tile(window) end
         hl.dispatch(hl.dsp.layout("restore"))
         return true
@@ -345,6 +395,7 @@ function M.new(hl, options)
         end
         mode.owned[identity] = true
         pending_tile[identity] = nil
+        remember_workspace(id, true)
         if not window.floating then
             hl.dispatch(hl.dsp.window.float({ action = "on", window = window }))
         end

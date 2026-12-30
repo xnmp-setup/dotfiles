@@ -1,9 +1,10 @@
--- state_store.lua — plain-data tables that outlive `hyprctl reload`.
+-- state_store.lua — plain-data tables that outlive `hyprctl reload` or restarts.
 --
 -- Hyprland 0.57 builds a fresh Lua state on every reload, so package.loaded
 -- (and every upvalue) is gone afterwards. State that must survive a reload but
--- not the compositor goes in a file under the instance's runtime directory,
--- which Hyprland creates per instance and which vanishes at logout/reboot.
+-- not the compositor goes in `instance_path` (under the instance's runtime
+-- directory, which vanishes at logout/reboot). State that must survive
+-- restarts goes in `state_path` (under $XDG_STATE_HOME/hypr).
 --
 -- Only nil-free trees of strings, finite numbers, booleans and tables are
 -- stored; anything else is dropped rather than written in a form that would
@@ -59,6 +60,19 @@ function M.instance_path(name, getenv)
     local runtime, instance = getenv("XDG_RUNTIME_DIR"), getenv("HYPRLAND_INSTANCE_SIGNATURE")
     if not (runtime and runtime ~= "" and instance and instance ~= "") then return nil end
     return ("%s/hypr/%s/%s.lua"):format(runtime, instance, name)
+end
+
+--- The persistent file for `name` under $XDG_STATE_HOME/hypr, surviving
+--- restarts and logouts. Nil when neither XDG_STATE_HOME nor HOME is set.
+function M.state_path(name, getenv)
+    getenv = getenv or os.getenv
+    local state = getenv("XDG_STATE_HOME")
+    if not (state and state ~= "") then
+        local home = getenv("HOME")
+        if not (home and home ~= "") then return nil end
+        state = home .. "/.local/state"
+    end
+    return ("%s/hypr/%s.lua"):format(state, name)
 end
 
 function M.load(path)

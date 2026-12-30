@@ -558,17 +558,20 @@ hl.window_rule({ name = "thunar-dialog-float",  match = { class = "[Tt]hunar", t
 hl.window_rule({ name = "thunar-dialog-center", match = { class = "[Tt]hunar", title = "negative:.*[Tt]hunar.*" }, center = true })
 
 -- Which windows untiled mode floated must survive `hyprctl reload`, which
--- rebuilds the whole Lua state (package.loaded too) since Hyprland 0.57. The
--- file lives in the instance's runtime dir, so it dies with the compositor;
--- outside a Hyprland session the path is nil and the state is memory-only.
+-- rebuilds the whole Lua state (package.loaded too) since Hyprland 0.57. That
+-- live ownership lives in the instance's runtime dir so it dies with the
+-- compositor; which workspaces are untiled outlives the compositor under
+-- $XDG_STATE_HOME so tiled/untiled status persists across restarts.
 local state_store = require("state_store")
 local untiled_state_path = state_store.instance_path("untiled_mode")
+local untiled_workspaces_path = state_store.state_path("untiled_workspaces")
 -- Last-closed float positions per app outlive the compositor, so they go under
 -- $XDG_STATE_HOME rather than the instance's runtime dir. Unwritable or absent
 -- state dir: positions are remembered until the next reload only.
 local float_memory_path = require("float_memory").default_path()
-if float_memory_path then
-    local directory = float_memory_path:match("^(.*)/")
+local persistent_path = float_memory_path or untiled_workspaces_path
+if persistent_path then
+    local directory = persistent_path:match("^(.*)/")
     hl.exec_cmd(("mkdir -p '%s'"):format((directory:gsub("'", [['\'']]))))
 end
 local snap_cells = require("floating_snap")
@@ -582,8 +585,12 @@ local float_memory = require("float_memory").new(hl, {
 untiled = require("untiled_mode").new(hl, {
     hold_layout = function(id) return nary.hold_space(nary.space(id)) end,
     arrange_layout = function(id, rects) return nary.arrange(nary.space(id), rects) end,
-    state = state_store.load(untiled_state_path) or {},
+    state = state_store.load(untiled_state_path),
     persist = function(state) state_store.save(untiled_state_path, state) end,
+    persisted_workspaces = state_store.load(untiled_workspaces_path),
+    persist_workspaces = function(workspaces)
+        state_store.save(untiled_workspaces_path, workspaces)
+    end,
     -- New windows reopen where their app was last closed (float_memory.lua),
     -- else top-centre (the Ctrl+Cmd+Up spot), not full screen.
     place_new = function(window)
