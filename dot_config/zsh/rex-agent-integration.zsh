@@ -38,3 +38,24 @@ if [[ -n ${WSL_DISTRO_NAME:-} ]]; then
   add-zsh-hook -d precmd __rex_clear_wsl_tab_title 2>/dev/null
   add-zsh-hook precmd __rex_clear_wsl_tab_title
 fi
+
+# Rex's server can start before Hyprland or outlive a Hyprland restart, so Rex
+# shells may miss or hold a stale HYPRLAND_INSTANCE_SIGNATURE. Sync it to the
+# newest Hyprland socket on startup and before each prompt (pure zsh, no forks;
+# no-op on macOS/WSL or any Linux machine without a running Hyprland session).
+__rex_sync_hyprland_env() {
+  emulate -L zsh
+  local hypr_dir="${XDG_RUNTIME_DIR:-/run/user/$UID}/hypr"
+  [[ -d $hypr_dir ]] || return 0
+
+  local sockets=("$hypr_dir"/*/.socket.sock(N=om[1]))
+  if (( ${#sockets} )); then
+    export HYPRLAND_INSTANCE_SIGNATURE="${${sockets[1]:h}:t}"
+  else
+    unset HYPRLAND_INSTANCE_SIGNATURE
+  fi
+}
+__rex_sync_hyprland_env
+autoload -Uz add-zsh-hook
+add-zsh-hook -d precmd __rex_sync_hyprland_env 2>/dev/null
+add-zsh-hook precmd __rex_sync_hyprland_env
