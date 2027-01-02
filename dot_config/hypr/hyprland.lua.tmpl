@@ -20,6 +20,7 @@ for _, module in ipairs({
     "display_mirror",
     "expose",
     "fullscreen_escape",
+    "fullscreen_raise",
     "untiled_mode",
     "float_memory",
     "floating_snap",
@@ -1080,6 +1081,7 @@ local fullscreen_escape = require("fullscreen_escape").new(hl, {
     suppressed = expose.is_active,
 })
 hl.bind("Escape", fullscreen_escape.press, { non_consuming = true, transparent = true })
+require("fullscreen_raise").new(hl)
 hl.bind(mainMod .. " + grave",  hl.dsp.focus({ workspace = "previous_per_monitor" }))
 
 -- Media Keys

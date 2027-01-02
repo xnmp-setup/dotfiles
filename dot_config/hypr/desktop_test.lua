@@ -8,6 +8,7 @@ local display_mirrors = require("display_mirror")
 local exposes        = require("expose")
 local focus_dims     = require("focus_dim")
 local fullscreen_escapes = require("fullscreen_escape")
+local fullscreen_raises  = require("fullscreen_raise")
 local gap_steps      = require("gaps")
 local group_actions  = require("group_actions")
 local host_capabilities = require("host_capabilities")
@@ -273,6 +274,10 @@ local function fake_runtime(spec)
             end
         elseif value.kind == "zorder" and args.mode == "top" then
             top = args.window
+            if args.window then args.window.allowed_over_fullscreen = true end
+        elseif value.kind == "zorder" and args.mode == "bottom" then
+            if args.window then args.window.allowed_over_fullscreen = false end
+            if top == args.window then top = nil end
         elseif value.kind == "toggle_special" then
             local workspace = special_named(args)
             local shown_on = showing(workspace)
@@ -3966,6 +3971,98 @@ do
     check("unsuppressed tap starts fresh", not esc.press())
     check("unsuppressed double-tap exits fullscreen", esc.press())
     equal("exits fullscreen once unsuppressed", term.fullscreen, 0)
+end
+
+-- Focusing a true-fullscreen window lowers covering windows and raises it to the top.
+do
+    local ws1 = { id = 1, name = "1" }
+    local ws2 = { id = 2, name = "2" }
+    local special = { id = -98, name = "special:hidden-1" }
+
+    local game = window("game", "steam_app", ws1, 1)
+    game.fullscreen = 2
+    game.floating = false
+
+    local dialog = window("dialog", "popup", ws1, 2)
+    dialog.floating = true
+    dialog.allowed_over_fullscreen = true
+
+    local already_under = window("under", "notes", ws1, 3)
+    already_under.floating = true
+    already_under.allowed_over_fullscreen = false
+
+    local pinned = window("pip", "firefox", ws1, 4)
+    pinned.floating = true
+    pinned.pinned = true
+    pinned.allowed_over_fullscreen = true
+
+    local other_ws = window("other", "ghostty", ws2, 5)
+    other_ws.floating = true
+    other_ws.allowed_over_fullscreen = true
+
+    local hl, control = fake_runtime({
+        active = dialog,
+        windows = { game, dialog, already_under, pinned, other_ws },
+    })
+    fullscreen_raises.new(hl)
+
+    -- Focusing a non-fullscreen window does nothing.
+    control.emit("window.active")
+    equal("non-fullscreen focus emits no z-order dispatches", #control.dispatches, 0)
+
+    -- Focusing a tiled true-fullscreen window lowers covering windows on its workspace
+    -- and raises the fullscreen window to the top.
+    control.set_active(game)
+    control.emit("window.active")
+    equal("covering floating window loses allowed_over_fullscreen", dialog.allowed_over_fullscreen, false)
+    equal("fullscreen window is raised to top", control.top(), game)
+    equal("pinned window stays allowed over fullscreen", pinned.allowed_over_fullscreen, true)
+    equal("other-workspace window is untouched", other_ws.allowed_over_fullscreen, true)
+    equal("only covering window lowered plus fullscreen window raised", #control.dispatches, 2)
+    equal("first dispatch lowers the covering window", control.dispatches[1].args.mode, "bottom")
+    equal("first dispatch targets the covering window", control.dispatches[1].args.window, dialog)
+    equal("second dispatch raises the fullscreen window", control.dispatches[2].args.mode, "top")
+    equal("second dispatch targets the fullscreen window", control.dispatches[2].args.window, game)
+
+    -- Maximized (1) windows are not treated as true fullscreen.
+    game.fullscreen = 1
+    dialog.allowed_over_fullscreen = true
+    local before = #control.dispatches
+    control.emit("window.active")
+    equal("maximized window does not trigger fullscreen raise", #control.dispatches, before)
+    equal("covering window unchanged for maximized focus", dialog.allowed_over_fullscreen, true)
+
+    -- Fullscreen window on a special workspace is ignored.
+    local sp_win = window("sp", "scratch", special, 6)
+    sp_win.fullscreen = 2
+    local hl_sp, ctrl_sp = fake_runtime({ active = sp_win, windows = { sp_win, dialog } })
+    fullscreen_raises.new(hl_sp)
+    ctrl_sp.emit("window.active")
+    equal("special workspace fullscreen emits no dispatches", #ctrl_sp.dispatches, 0)
+
+    -- Fallback when allowed_over_fullscreen is nil: lowers floating windows only.
+    local fs_float = window("fs-float", "chrome", ws1, 10)
+    fs_float.fullscreen = 2
+    fs_float.floating = true
+    local cover_float = window("cover-float", "calc", ws1, 11)
+    cover_float.floating = true
+    local tiled_peer = window("tiled-peer", "term", ws1, 12)
+    tiled_peer.floating = false
+    local plan = fullscreen_raises.plan(fs_float, { fs_float, cover_float, tiled_peer })
+    equal("fallback plan raises the fullscreen window", plan.raise, fs_float)
+    equal("fallback plan lowers only the floating window", #plan.lower, 1)
+    equal("fallback plan targets the floating window", plan.lower[1], cover_float)
+
+    -- Group peers of the fullscreen window are not lowered.
+    local tab_a = window("tab-a", "ghostty", ws1, 20)
+    local tab_b = window("tab-b", "ghostty", ws1, 21)
+    tab_a.fullscreen = 2
+    tab_b.allowed_over_fullscreen = true
+    local grp = { size = 2, current = tab_a, members = { tab_a, tab_b } }
+    tab_a.group = grp
+    tab_b.group = grp
+    local grp_plan = fullscreen_raises.plan(tab_a, { tab_a, tab_b })
+    equal("group peer is not lowered", #grp_plan.lower, 0)
 end
 
 io.write(("%d checks, %d failures\n"):format(checks, failures))
