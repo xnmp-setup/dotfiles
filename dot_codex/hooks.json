@@ -1,6 +1,7 @@
 {
   "description": "Mirror Codex session state into the terminal tab bar (see ~/.local/bin/wezterm-agent-status). UserPromptSubmit records the focused window for click-to-focus toasts. agent-notify sends a toast only when Codex requests user input.",
   "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "/bin/sh -c '[ -z \"$REX_BLOCK\" ] || echo \"You are in a Rex terminal. On the first request that identifies the work, run rex session rename <label> (two to four lowercase hyphenated words naming the task), keeping the current name if it already fits. This is the only thing you need Rex for: run commands and scripts directly, not through rex, unless asked.\"'", "timeout": 5}]}],
     "UserPromptSubmit": [
       {
         "hooks": [
